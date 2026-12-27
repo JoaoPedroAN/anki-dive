@@ -1,0 +1,22 @@
+# Instalado ou criado pelo próprio programa
+.venv/
+__pycache__/
+runs/
+ultimo.log
+modelos.json
+modelo.txt
+modelos-disponiveis.txt
+
+# Escolhas da pessoa: mudam a cada clique
+ajustes.json
+motor.txt
+tecla.txt
+
+# Chave de API criptografada: nunca sai deste computador
+chave.dat
+
+# Cópias das versões antigas: o histórico do Git já tem todas
+versao-anterior-*.zip
+
+# Amostras de vozes de terceiros, só para ouvir e escolher
+amostras-de-voz.html
