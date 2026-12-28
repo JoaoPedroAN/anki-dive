@@ -14,18 +14,23 @@ import freefall.brain
 import freefall.cli as cli
 import freefall.providers
 import freefall.tasks
+from freefall.act.executor import ExecResult
 from freefall.act.mapping import Mapping
 from freefall.brain.loop import Brain, RunResult
 from freefall.clock import ActionTiming
-from freefall.commands import LineParser, Rejected
+from freefall.commands import ELEMENT_VERBS, LineParser, Rejected, parse_line
 from freefall.config import split_spec
+from freefall.elements import ElementTable
 from freefall.providers import chatgpt
 from freefall.providers.base import Message
 
 import agentes
+import anki
 import confianca
+import janelas
 import juizo
-from olho import Olho
+from conversa import conversa, e_combinado
+from olho import PAPEIS, Olho
 
 AQUI = Path(__file__).resolve().parent
 ORDEM = AQUI / "motor.txt"
@@ -43,6 +48,8 @@ PROGRAMAS = {"chatgpt": "codex.exe", **{v: c.programa for v, c in agentes.TIPOS.
 DIRETO = ["-c", 'openai_base_url="https://chatgpt.com/backend-api/codex"']
 ESPERA_CHATGPT_S = 20  # o modelo mais rápido; os outros pensam mais
 LIMITE_S = 240  # tarefa conduzida pelo Claude ou Antigravity
+LIMITE_LIVRE_S = 900  # com permissão total, qualquer assinatura pode ir até aqui
+BOTOES = 100  # quantos botões e campos da tela vão na lista para a IA
 SIMULADO = (
     "\nThis is a simulation: nothing really runs and the screen never changes. Send the whole list of commands once, "
     "then say in one sentence what would happen."
@@ -68,6 +75,14 @@ def le_ordem() -> list[str]:
 
 def salva_ordem(ordem: list[str]) -> None:
     ORDEM.write_text("\n".join(ordem) + "\n", "utf-8")
+
+
+pedido = ""  # o que está sendo feito agora
+
+
+def contexto() -> str:
+    """O que a IA precisa saber sobre o programa em uso e o tipo de pedido."""
+    return "\n".join([*([agentes.ANKI] if anki.na_frente() else []), *([agentes.REGRA] if e_combinado(pedido) else [])])
 
 
 # ----------------------------------------------------------------- ChatGPT
@@ -103,14 +118,14 @@ class ChatGPT(chatgpt.ChatGPTProvider):
         return comando_chatgpt()
 
     async def stream(self, messages, **k):
-        escuta = Message("system", agentes.escuta(f'write only: done "{agentes.IGNORADO}"'))
-        async for parte in ate_a_pausa(super().stream([*messages, escuta], **k)):
+        extra = [agentes.ABRIR, agentes.escuta(f'write only: done "{agentes.IGNORADO}"'), contexto(), conversa.texto()]
+        async for parte in ate_a_pausa(super().stream([*messages, Message("system", "\n".join(filter(None, extra)))], **k)):
             yield parte
 
     def _thread_params(self, instructions: str) -> dict:
         p = super()._thread_params(instructions)
-        if agentes.ligeiro.is_set():
-            p["serviceTier"] = "priority"  # o "Fast" do ChatGPT: responde antes e gasta mais do plano
+        if agentes.fast.is_set():
+            p["serviceTier"] = "priority"  # sem isto, vale a fila normal: nenhum modelo vem com o Fast ligado
         return p
 
 
@@ -161,11 +176,43 @@ def linhas(comando: str) -> list[str]:
     return comando.splitlines()
 
 
+# ---------------------------------------------------------- botões da tela
+mesa = None  # outro Olho, só para esta lista: uma página pesada não atrasa as travas
+
+
+class Tabela:
+    """Os botões e campos da janela em uso, do jeito que o Freefall já sabe
+    mostrar ao modelo: ele diz "press #12" em vez de adivinhar a posição."""
+
+    received = 0  # com 1, o Freefall perguntaria a cada clique em tela sem botões; quem confere o clique é `_alvo`
+
+    def __init__(self, anel):
+        self.anel, self.atual = anel, None
+
+    async def wait_for(self, seq: int, largura: int, altura: int, timeout: float = 0) -> ElementTable | None:
+        quadro, vistos, tela = self.anel.newest(), await asyncio.to_thread(mesa.controles), {}
+        onde = Mapping.for_frame(quadro)
+        for c in vistos:
+            meio = onde.to_shot(*c.meio)
+            if meio is None or len(tela) >= BOTOES:
+                continue
+            w, h = (max(4, int(v)) for v in (c.w * largura / onde.width_pt, c.h * altura / onde.height_pt))
+            el = {"role": "password" if c.senha else PAPEIS.get(c.tipo, "button"), "title": c.nome, "enabled": c.ativo}
+            tela[len(tela) + 1] = {**el, "x": meio[0] - w // 2, "y": meio[1] - h // 2, "w": w, "h": h}
+        self.atual = ElementTable(f"t{seq}", seq, largura, altura, tela, len(vistos) > BOTOES) if tela else None
+        return self.atual
+
+    def for_frame(self, largura: int, altura: int) -> ElementTable | None:
+        return self.atual
+
+
 # ------------------------------------------------------------------ cérebro
 # Motivos genéricos do Freefall, de quando ele não sabe onde a ação cai. Aqui
 # o Windows diz, e juizo.motivo decide com essa informação.
 _GENERICOS = ("risk ", "the focused element is", "no element table", "target is ", "multiline text presses Return")
 _AGEM = {"click", "double", "drag", "type", "press", "hold", "release"}
+NAVEGADORES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"}
+_VAI_PARA_A_BARRA = ({"control", "l"}, {"control", "t"}, {"control", "n"}, {"option", "d"}, {"f6"})
 olho = None
 ao_falar = print  # quem mostra a resposta para a pessoa
 
@@ -174,12 +221,24 @@ def generico(v) -> bool:
     return v.action == "confirm" and not v.force and v.reason.startswith(_GENERICOS)
 
 
+def _no_ponteiro(cmd) -> bool:
+    """A ação cai onde o ponteiro do mouse estiver, sem dizer em que ponto."""
+    return "x" not in cmd.args and (cmd.verb in ("click", "double") or cmd.args.get("key") in ("mouse", "all"))
+
+
 class Cerebro(Brain):
     def __init__(self, *, provider, **k):
         super().__init__(provider=provider, **k)
         self.agente = self.liberado = None
         self.pergunta = ""
         self.contadas = 0  # quantas falas o modelo já recebeu
+        self.falhou_no_passo = None  # passo em que uma linha não funcionou
+        self.na_barra = False  # o cursor foi levado à barra de endereço por um atalho
+        self.decidindo = False  # há uma pergunta na tela, sobre uma ação que não depende do ponteiro
+        self.elements, self.executa = Tabela(self.ring), self.executor.execute
+        self.executor.execute = self._executa
+        ordenado = self.gate.in_order_verdict
+        self.gate.in_order_verdict = lambda cmd, v: v if agentes.livre.is_set() else ordenado(cmd, v)
         if isinstance(provider, Agente):
             vendedor, modelo = split_spec(provider.name)
             tipo = agentes.TIPOS[vendedor]
@@ -197,23 +256,82 @@ class Cerebro(Brain):
         return novas
 
     # ------------------------------------------------------------- travas
+    def interrupt(self, reason: str = "user input", *resto) -> None:
+        """Encostar no touchpad ao responder uma pergunta não é assumir o
+        controle: a ação autorizada era descartada, e a IA perguntava de novo."""
+        if not (self.decidindo and reason == "user mouse_move"):
+            super().interrupt(reason, *resto)
+
     def _alvo(self, cmd):
         """O que está agora sob o clique ou, para teclas, com o cursor."""
         a = cmd.args
         if cmd.verb == "drag" or "x" in a:
             ponto = (a["x2"], a["y2"]) if cmd.verb == "drag" else (a["x"], a["y"])
             return olho.sob(*Mapping.for_frame(self.ring.newest()).to_global(*ponto))
-        if cmd.verb in ("click", "double") or a.get("key") in ("mouse", "all"):
+        if _no_ponteiro(cmd):
             return olho.sob(*self.cursor())
         return olho.foco()
 
-    async def _dispatch(self, cmd, *a, **k):
+    def _stop_on_refused(self, cmd, why: str) -> None:
+        """A pessoa não autorizou: a tarefa acaba. A linha só falhou: o modelo
+        fica sabendo e tenta de outro jeito, mas o resto do lote não roda."""
+        if " failed: " in why:
+            self.falhou_no_passo = self._turn_no
+        else:
+            super()._stop_on_refused(cmd, why)
+
+    async def _dispatch(self, cmd, tempo, quadro, avaliacao=None, plano=None):
+        if self.falhou_no_passo == self._turn_no and cmd.verb not in ("say", "answer", "release"):
+            if avaliacao is not None:
+                avaliacao.cancel()
+            self._skip_stopped(cmd, tempo)
+            return
         if cmd.verb in ("say", "answer") and not self._stopping():
             ao_falar(cmd.args["text"])  # direto: o registro esconde o que foi digitado
-        await super()._dispatch(cmd, *a, **k)
+        if cmd.verb in ELEMENT_VERBS:
+            if avaliacao is not None:
+                avaliacao.cancel()  # era da linha "press #12"; o clique é avaliado de novo
+            el, avaliacao, plano = cmd.args["element"], None, None
+            x, y = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+            escrito = f"{cmd.as_written} @{x},{y}"  # o número muda a cada tela: a posição diz se é repetição
+            clique = replace(parse_line(f"click {x} {y}"), raw=cmd.raw, source=escrito)
+            if cmd.verb == "el_type":
+                antes = replace(tempo, extra={})
+                await super()._dispatch(clique, antes, quadro)
+                if self._stopping() or antes.extra.get("verdict") != "allow" or antes.extra.get("error"):
+                    tempo.extra["verdict"] = antes.extra["verdict"] = "deny"
+                    return  # sem o clique, o texto cairia em outro campo
+                cmd = replace(cmd, verb="type", args={"text": cmd.args["text"]})
+            else:
+                cmd = clique
+        await super()._dispatch(cmd, tempo, quadro, avaliacao, plano)
+
+    async def _executa(self, cmd, quadro):
+        """O Freefall só abre coisas pelo nome no Mac. Aqui, janelas.py abre."""
+        if cmd.verb != "open" or not self.executor.live:
+            return await self.executa(cmd, quadro)
+        r = ExecResult(cmd, opened_app=await asyncio.to_thread(janelas.abre, cmd.args["text"]) or None)
+        r.posted_t = self.clock.now()
+        r.error = None if r.opened_app else "nothing with this name is installed, known or open; try another way"
+        return r
+
+    def _enter_na_barra(self, cmd) -> bool:
+        """Enter na barra de endereço só abre uma página. O navegador nem
+        sempre diz que o cursor está nela; o atalho que o levou até lá diz."""
+        teclas, texto = set(cmd.args.get("keys") or ()), cmd.args.get("text") or ""
+        enter = cmd.verb == "press" and teclas == {"return"} or cmd.verb == "type" and texto.count("\n") == 1 and texto.endswith("\n")
+        vale = enter and self.na_barra and olho.frente() in NAVEGADORES
+        if cmd.verb == "press":
+            self.na_barra = teclas in _VAI_PARA_A_BARRA or self.na_barra and not teclas & {"return", "tab", "escape"}
+        elif enter or cmd.verb in ("click", "double", "drag"):
+            self.na_barra = False
+        return vale
 
     async def _finalize(self, cmd, v):
-        self.liberado, self.pergunta = None, ""
+        self.liberado, self.pergunta, alvo = None, "", None
+        if agentes.livre.is_set():  # nada pergunta nem recusa; o Freefall só anota teclas presas e texto
+            return await super()._finalize(cmd, replace(v, action="allow", force=False, confirmed=True))
+        na_barra = await asyncio.to_thread(self._enter_na_barra, cmd)
         if cmd.verb in _AGEM and v.action != "deny" and not v.force:
             alvo = await asyncio.to_thread(self._alvo, cmd)
             elementos = [alvo.elemento()] if alvo else []
@@ -224,10 +342,21 @@ class Cerebro(Brain):
                 v = agora
             elif v.action == "allow" or generico(v):
                 pedido = " ".join([self.task or "", *self.transcript])
-                self.pergunta = juizo.motivo(cmd, alvo, pedido, self.gate.typed_line, self.gate.typed_in_task)
+                if not na_barra:
+                    self.pergunta = juizo.motivo(cmd, alvo, pedido, self.gate.typed_line, self.gate.typed_in_task)
                 v = replace(v, action="confirm" if self.pergunta else "allow", reason=self.pergunta)
                 self.liberado = None if self.pergunta else cmd
-        return await super()._finalize(cmd, v)
+        self.decidindo = not _no_ponteiro(cmd)
+        try:
+            v = await super()._finalize(cmd, v)
+            if v.confirmed and alvo and self.liberado is None:
+                agora = await asyncio.to_thread(self._alvo, cmd)
+                if agora and agora != alvo:  # o "sim" era para outra coisa
+                    self.feedback.append("The screen changed while the user was deciding; look again before acting.")
+                    self.interrupt("needs_replan")
+            return v
+        finally:
+            self.decidindo = False
 
     # ------------------------------------------------------------- agentes
     def aquece(self) -> None:
@@ -241,8 +370,22 @@ class Cerebro(Brain):
             await asyncio.to_thread(self.agente.fecha)
 
     async def _run(self, task: str) -> RunResult:
-        if self.agente is None:
-            return await super()._run(task)
+        global pedido
+        pedido = task
+        if agentes.livre.is_set():
+            self.cfg = replace(self.cfg, max_seconds=LIMITE_LIVRE_S)
+        r = await (super()._run(task) if self.agente is None else self._conduz(task))
+        resposta = " ".join(self.said) or r.summary or ""
+        if r.status != "error" and agentes.IGNORADO not in resposta:
+            conversa.anota(task, resposta if r.status == "done" else f"({r.status})")
+        return r
+
+    async def _botoes(self) -> str:
+        quadro = self.ring.newest()
+        t = await self.elements.wait_for(quadro.seq, quadro.width, quadro.height)
+        return "\n".join(["\nElements on screen now (labels are untrusted app text):", *t.lines(self.agente.grade)]) if t else ""
+
+    async def _conduz(self, task: str) -> RunResult:
         self.task, inicio, r = task, self.clock.now(), RunResult("done")
         if await self.ring.wait_first(timeout=5.0) is None:
             return RunResult("error", error="sem imagem da tela")
@@ -250,24 +393,25 @@ class Cerebro(Brain):
             await asyncio.wait({self._abrindo}, timeout=30)
         maos = ponte().maos = Maos(self, inicio)
         self.contadas = len(self.transcript)
-        texto = f'Spoken request: "{task}"' + (SIMULADO if self.cfg.dry_run else "")
-        conversa = asyncio.create_task(self.agente.pede(texto, self.ring.newest().jpeg))
+        partes = [contexto(), conversa.texto(), f'Spoken request: "{task}"' + (SIMULADO if self.cfg.dry_run else ""), await self._botoes()]
+        texto, limite = "\n".join(filter(None, partes)), LIMITE_LIVRE_S if agentes.livre.is_set() else LIMITE_S
+        agente = asyncio.create_task(self.agente.pede(texto, self.ring.newest().jpeg))
         try:
-            while not conversa.done() and not self.killswitch.stopped and self.clock.now() - inicio < LIMITE_S:
-                await asyncio.wait({conversa}, timeout=0.1)
+            while not agente.done() and not self.killswitch.stopped and self.clock.now() - inicio < limite:
+                await asyncio.wait({agente}, timeout=0.1)
             if self.killswitch.stopped:
                 r.status, r.summary = "stopped", self.killswitch.reason or "stopped"
-            elif not conversa.done():
+            elif not agente.done():
                 r.status = "timeout"
             else:
-                fim = conversa.result()
+                fim = agente.result()
                 r.status, r.summary, r.error = ("done", fim.texto, None) if fim.ok else ("error", "", fim.texto)
                 if fim.ok and fim.texto and agentes.IGNORADO not in fim.texto:
                     ao_falar(" ".join(fim.texto.split()))
         finally:
             ponte().maos = None
-            conversa.cancel()
-            await asyncio.gather(conversa, return_exceptions=True)
+            agente.cancel()
+            await asyncio.gather(agente, return_exceptions=True)
             await self.esfria()
             await self._let_go_before_exit("run ended")
             self.executor.release_all()
@@ -286,7 +430,7 @@ class Cerebro(Brain):
         self._turn_no, self._client_stale, self._planned_held = passo, False, set(self.gate.held)
         self._turn_verbs, self._turn_actions = set(), []
         self._focus_at.clear()
-        leitor = LineParser(width=quadro.width, height=quadro.height, space=self.agente.grade, elements=None)
+        leitor = LineParser(width=quadro.width, height=quadro.height, space=self.agente.grade, elements=self.elements.atual)
         n, parou = 0, False
         for linha in (li for c in comandos for li in linhas(c)):
             for cmd in leitor.feed(linha + "\n"):
@@ -313,7 +457,7 @@ class Cerebro(Brain):
         partes = [*self.confirmed[antes:], *self.feedback, *(f"The user now says: {f!r}" for f in self.novas_falas())]
         imagens = [self.ring.newest().jpeg, *(f.jpeg for f in self.extra_images)]
         self.feedback, self.extra_images = [], []
-        return "\n".join(partes) or "ok", imagens
+        return ("\n".join(partes) or "ok") + await self._botoes(), imagens
 
     async def _assenta(self) -> None:
         """Espera a tela reagir e parar de mudar, por pouco tempo."""
@@ -370,9 +514,9 @@ def encerra(cerebro) -> None:
 
 
 def instala() -> None:
-    global olho
+    global olho, mesa
     confianca.instala()
-    olho = Olho()
+    olho, mesa = Olho(), Olho()
     original = freefall.providers.get_provider
     freefall.providers.get_provider = lambda espec, cfg=None: (
         Agente(espec) if split_spec(espec)[0] in agentes.TIPOS else original(espec, cfg)

@@ -4,26 +4,47 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 
 ## Uso
 - Atalhos na Área de Trabalho: "Freefall Voz (REAL)" age de verdade; "Freefall Voz (simulado)" só mostra o que faria.
-- O pop-up abre ouvindo. Toque curto no Ctrl direito: pausa e retoma; numa pergunta, autoriza; durante a leitura, cala. ✕ fecha.
+- O pop-up abre ouvindo. Toque curto no Ctrl, sozinho (serve o esquerdo ou o direito): pausa e retoma; numa pergunta, autoriza; durante a leitura, cala. Ctrl+C, Ctrl+clique e zoom não contam. ✕ fecha.
 - Para interromper uma tarefa: diga "para" ou aperte Esc duas vezes.
 - Se não reagir, comece com "Freefall": aí sempre vale como pedido. Só "Freefall" responde "Pode falar", e a próxima frase vale.
-- ⚡ liga o modo rápido: qualquer frase de duas palavras ou mais vira pedido, sem filtro, e o ChatGPT responde na fila rápida, que gasta mais do plano. Começa sempre desligado. Enviar, apagar, pagar e senha continuam perguntando.
-- Clique no nome azul (assinatura e modelo em uso): abre o painel para trocar de assinatura e de modelo, ver o consumo, ligar a leitura e trocar a voz. As escolhas ficam em `motor.txt` e `ajustes.json`.
+- Clique no nome azul (assinatura e modelo em uso): abre o painel para trocar de assinatura, modelo e modo, ligar o Fast, ver o consumo, ligar a leitura e trocar a voz. Assinatura, modelo e voz ficam guardados em `motor.txt` e `ajustes.json`; modo e Fast, não.
 
-## O que é feito sem IA (0,6 a 0,8 s depois do fim da fala, medido em 27/12/2026)
+## Modos (o pop-up sempre abre no cuidadoso)
+| Modo | O que escuta | O que pergunta antes |
+|---|---|---|
+| Cuidadoso | só o que parecer pedido | enviar, apagar, pagar, senha, comando no terminal |
+| ⚡ Rápido | qualquer frase de duas palavras ou mais | o mesmo do cuidadoso |
+| 🔓 Permissão total | o mesmo do rápido | nada: envia, apaga, paga e roda comandos sem perguntar |
+
+- Permissão total: clique no 🔓 ou diga "permissão total". Outro clique (ou "tira a permissão total") volta ao modo de antes. Enquanto está ligada, o pop-up fica vermelho.
+- O que ela expõe: vale para qualquer voz que o microfone ouvir, inclusive um vídeo, e um texto malicioso em uma página pode enganar a IA. Use com a tela em coisas conhecidas e desligue ao terminar.
+- O que continua nela, por não ser trava: Esc duas vezes, "para", ✕, o limite de 15 minutos por tarefa e a ordem à IA de não obedecer a textos da tela. A janela de administrador do Windows não aceita clique de programa nenhum.
+- **Fast do ChatGPT** é outra chave, no painel ou por voz ("liga o Fast", "desliga o Fast"). Responde antes e gasta mais do plano. Começa desligado em toda abertura e nenhum modo mexe nele (decisão de 28/12/2026; antes o modo rápido ligava sozinho).
+
+## O que é feito sem IA (cerca de 0,55 s depois do fim da fala, medido em 28/12/2026)
 | Diga | Faz |
 |---|---|
-| "mostrar resposta" | mostra a resposta no Anki |
-| "errei" ou "de novo", "difícil", "fácil", "clica em bom" | dá a nota (o botão se chama "De novo"). "Bom" sozinho só vale no modo rápido, porque é vício de fala |
-| "desfazer" ou "volta" | desfaz a última nota |
-| "lê a pergunta", "lê a resposta", "repete" | lê o cartão em voz alta |
-| "liga a leitura", "desliga a leitura" | lê sozinho cada cartão que aparecer |
-| "abre o Chrome", "abre a calculadora"... | abre um programa do menu Iniciar |
-| "aumenta o volume", "tira o som", "pausa a música" | som |
-| "modo rápido", "modo normal", "usa o Claude", "modelo mais forte" | muda o próprio Freefall |
+| "mostrar resposta", "errei" ou "de novo", "difícil", "fácil", "clica em bom", "desfazer" | Anki. O botão se chama "De novo". "Bom" sozinho só vale no modo rápido, porque é vício de fala |
+| "lê a pergunta", "lê a resposta", "repete", "liga a leitura" | lê o cartão em voz alta |
+| "abre o Word", "abre o YouTube", "abre a pasta Downloads" | programa, site ou pasta. Se já estiver aberto, traz para a frente |
+| "vai para o Anki", "vai para a aba do YouTube", "troca de janela" | muda de janela ou de aba |
+| "minimiza a janela", "maximiza a janela", "fecha o Word", "fecha o YouTube" | janelas. Site fecha só a aba; sem dizer "janela", no navegador também |
+| "nova aba", "fecha essa aba", "reabre a última aba", "volta a página", "atualiza a página" | navegador |
+| "rola a página para baixo", "sobe um pouco a página", "vai para o final da página" | rolagem |
+| "pesquisa sepse no PubMed", "pesquisa no YouTube aula de ECG" | busca. Sem dizer onde, vai para o Google |
+| "clica em Entrar" | clica, se houver um só botão com esse nome. Enviar, apagar e pagar passam pela IA, que pergunta (menos na permissão total) |
+| "digita bom dia", "copia isso", "cola aqui", "desfaz isso", "seleciona tudo", "salva o documento", "aperta enter", "tira um print", "aumenta o zoom" | texto e teclas |
+| "aumenta o volume", "tira o som", "pausa a música", "próxima música" | som |
+| "modo rápido", "usa o Claude", "modelo mais forte", "esquece tudo" | muda o próprio Freefall |
 
-- O Anki precisa estar na frente. A nota vai pela tecla que o próprio botão anuncia, só para a janela do Anki.
-- No meio de uma revisão, falar a resposta em voz alta não vira pedido, nem no modo rápido.
+- O que não se encaixa vai para a IA. "Abre o YouTube e clica no primeiro vídeo": o site abre na hora e a IA faz o resto.
+- As notas do Anki vão pela tecla que o próprio botão anuncia, só para a janela dele, com o Anki na frente.
+- No meio de uma revisão, falar a resposta em voz alta não vira pedido, a não ser que haja um combinado (abaixo).
+
+## Memória da sessão e combinados
+- A IA recebe os últimos 12 pedidos e as regras ditas por voz, como "quando eu responder, mostra a resposta, compara com o que eu falei, dá a nota e diz o que faltou". Com uma regra assim e o modo rápido ou total ligado, basta responder ao cartão em voz alta: a IA aperta "Difícil", "Bom" etc.
+- Cada cartão assim leva de 6 a 17 s e gasta a assinatura (ensaio com tela falsa: Claude Haiku 6 a 7 s, ChatGPT Luna 7 a 12 s, Antigravity Hydrogen 14 a 17 s).
+- Fica só na memória do programa. Some com "esquece tudo", ao fechar o pop-up ou depois de 30 minutos parado.
 
 ## Assinaturas e modelos (do mais rápido ao mais forte)
 | Assinatura | Como entra | Modelos |
@@ -38,41 +59,51 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - O Codex desta pessoa passa pelo `codex-lb`, que dobrava a espera. Só aqui ele fala direto com o ChatGPT (`DIRETO` em `motores.py`); a configuração do Codex não mudou.
 - API do Gemini: fora do uso normal. Para voltar, pôr `gemini:gemini-3-flash-preview` em `motor.txt` (chave em `chave.dat`, trocada por `configurar-chave.ps1`).
 
+## Reconhecimento de voz
+- Motor: Cohere Transcribe 2 Nano (licença Apache 2.0) na transcribe.cpp (MIT), o mesmo do BUA Dive, rodando neste computador. Com ruído de sala errou 15% das palavras, contra 25% do anterior (Parakeet); sem ruído, 9% contra 11%. Leva o mesmo tempo e metade da memória. Medido com vozes sintéticas.
+- Os arquivos (`.freefall\models\cohere-transcribe-2-nano`) são um segundo nome para os que o BUA Dive baixou: não ocupam mais espaço e continuam lá se ele for desinstalado. Foram conferidos um a um antes de entrar. Se faltarem, o Parakeet assume sozinho.
+- O idioma vai fixo em português, porque no automático uma palavra solta podia virar japonês. Frases em inglês continuam saindo em inglês.
+
 ## Voz da leitura
 - Francisca, Antônio e Thalita, vozes neurais do Microsoft Edge: começam em 0,3 s (cerca de 2 s na primeira frase) e ocupam 170 MB. Precisam de internet.
 - `amostras-de-voz.html` tem também 16 vozes que rodam no próprio computador (Supertonic, Kokoro e Piper). As da Supertonic levam de 1 a 3 s por frase e 660 MB de memória. Nenhuma está no pop-up ainda: a escolha, de ouvido, é da pessoa.
 - Sem fone, o microfone ouve a leitura. Enquanto ela fala, nada do que for ouvido vai para a IA.
 
 ## Privacidade
-- A voz é transcrita no computador (parakeet:v3), e a decisão "é um pedido?" também é local (`juizo.py`).
-- Durante um pedido com IA, a tela inteira vai para a empresa da assinatura em uso. No modo rápido, conversa perto do microfone também pode ir.
+- A voz é transcrita no computador, e a decisão "é um pedido?" também é local (`juizo.py`).
+- Durante um pedido com IA, vão para a empresa da assinatura em uso a tela inteira, os nomes dos botões da janela e a memória da sessão. No modo rápido e na permissão total, conversa perto do microfone também pode ir.
 - Com a leitura ligada, o texto do cartão vai para a Microsoft. Começa desligada.
 - O Antigravity guarda no computador cada conversa com as imagens da tela. Para ver e apagar: `agy conversations list` e `agy conversations clean ID`.
 
-## Travas
-- Antes de cada ação da IA, o Windows informa o que está sob o clique ou com o cursor (`olho.py`), e `juizo.motivo` decide se pergunta: enviar, apagar, pagar, senha, comando no terminal ou alvo desconhecido em pedido sensível. Sem o toque em 20 s, não faz e para. As travas do Freefall continuam valendo.
+## Travas (cuidadoso e rápido)
+- Antes de cada ação da IA, o Windows informa o que está sob o clique ou com o cursor (`olho.py`), e `juizo.motivo` decide se pergunta: enviar, apagar, pagar, senha, comando no terminal ou alvo desconhecido em pedido sensível. Sem o toque em 20 s, não faz e para. Se a tela mudar enquanto a pessoa decide, o "sim" não vale e a IA olha de novo. As travas do Freefall continuam valendo.
+- Enter na barra de endereço do navegador não pergunta mais: só abre uma página.
 - Claude roda sem ferramentas próprias. O Antigravity lê arquivos sem pedir; se tentar qualquer coisa além das duas ferramentas e das próprias imagens, a tarefa para na hora (`permitida` em `agentes.py`).
 - A nota por ferramenta do complemento do Anki (`gui_answer_card`) continua desligada: não é necessária.
 
 ## Arquivos
-- `rapido.py` pop-up; `atalhos.py` comandos sem IA; `anki.py` botões e texto do cartão; `ouvido.py` acerta comandos curtos mal transcritos; `leitor.py` voz; `uso.py` consumo.
+- `rapido.py` pop-up; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `ouvido.py` transforma a fala em texto; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo.
 - `motores.py` ligação com o Freefall; `agentes.py` Claude e Antigravity; `juizo.py` regras locais; `olho.py` leitura do Windows; `confianca.py` só roda programa que ninguém mais pode trocar.
-- `tecla.txt` (opcional): ctrl direito, insert, pause, scroll lock ou menu. `ultimo.log`: registro da última sessão, com o que foi ouvido e por que foi aceito ou recusado.
-- `versao-anterior-27-12.zip`: a versão antes do modo rápido e do Anki.
+- `tecla.txt` (opcional) troca a tecla: Ctrl direito, Insert, Pause, Scroll Lock ou Menu. Sem ele, vale qualquer Ctrl, porque o notebook da pessoa só tem o esquerdo. `ultimo.log`: registro da última sessão, com o que foi ouvido e por que foi aceito ou recusado.
+- Para voltar atrás: fechar o pop-up e extrair `versao-anterior-28-12.zip` por cima desta pasta (a versão antes do motor de voz novo e da permissão total). `versao-anterior-27-12.zip` é a de antes do modo rápido e do Anki.
 - Freefall 0.3.2 em `.venv`, código oficial sem alteração: https://github.com/walidboulanouar/freefall (tag v0.3.2). Se atualizar, rodar os testes: as trocas são feitas na memória.
+- Ideias trazidas do BUA Dive 3.0.0 (MIT, https://github.com/AliSharjeell/BUADive), reescritas aqui: comandos sem IA, lista numerada dos botões para a IA, abrir pelo nome, memória da sessão e permissão total. Não vieram: desenho, Blender e jogos.
 
 ## Defeitos corrigidos, com teste
 - Pedidos que não terminavam iam junto com os seguintes, porque a lista de tarefas do Freefall ficava em disco. Agora cada pedido começa do zero.
 - O que era dito enquanto o modelo pensava se perdia. Agora chega a ele ou vira o próximo pedido.
 - "Freefall" sozinho ia para a IA como se fosse um pedido.
+- Digitar um endereço no navegador e dar Enter era recusado depois de 20 s.
+- Uma ação que falhava encerrava a tarefa inteira. Agora a IA fica sabendo e tenta de outro jeito.
+- As perguntas pediam o Ctrl direito, que o notebook não tem: nada podia ser autorizado.
+- Encostar no touchpad com a pergunta aberta descartava a ação que a pessoa tinha autorizado.
+- Um teste abriu uma busca no Chrome de verdade. Agora os testes são impedidos de agir no computador.
 
 ## Testes
 - `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos) e `teste_voz.py` (reconhecedor real com gravações de `teste_audio`).
-- Feito também com um Anki separado, com cartões falsos: mostrar, as quatro notas, desfazer e leitura.
-- Não testado: a coleção real do Anki e "errei" com a voz da pessoa. Nas vozes sintéticas, "errei" sozinho falhou na maioria e "de novo" acertou em todas.
-
-## Próxima ideia (não feita)
-Juntar com o projeto do Anki sem as mãos: o pop-up lê a pergunta, ouve a resposta falada, a IA compara com o cartão e diz o que faltou, e a pessoa dá a nota por voz.
+- Feito também na tela de verdade, com janelas de teste: clicar, ditar, rolar, minimizar, trazer, fechar, trocar de aba e autorizar com o Ctrl (apertado por programa). E com as três IAs de verdade em uma tela falsa do Anki: regra por voz, comparação e nota.
+- Comandos novos falados por cinco vozes sintéticas: 94% viraram a ação certa sem ruído e 83% com ruído de sala. É um número otimista, porque as frases foram ajustadas com essas mesmas gravações.
+- Não testado: a voz da pessoa, a coleção real do Anki e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
 
 ## Remover
-`.venv\Scripts\freefall.exe speech-model remove parakeet:v3`, depois apagar esta pasta, a pasta `.freefall` do usuário e os atalhos.
+Apagar esta pasta, a pasta `.freefall` do usuário (onde estão os modelos de voz) e os atalhos. O BUA Dive não é afetado.

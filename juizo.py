@@ -50,7 +50,7 @@ _COISAS = re.compile(
     re.I,
 )
 # O reconhecedor às vezes escreve em inglês o que foi dito em português.
-_EM_INGLES = re.compile(r"^\W*(?:open|close|click|show|type|search|scroll|play|minimize|maximize)\b(?!.*\b(?:door|gate|fridge|lights?)\b).+\w", re.I)
+_EM_INGLES = re.compile(r"^\W*(?:open|close|click|show|type|search|scroll|play|minimize|maximize)\b(?! (?:\d|one\b|two\b|i+\b))(?!.*\b(?:door|gate|fridge|lights?)\b).+\w", re.I)
 _E_VERBO, _E_FISICO, _E_COMUM = (re.compile(rf"{_INICIO}(?:{v})\b", re.I) for v in (_VERBOS, _FISICOS, _COMUNS))
 
 

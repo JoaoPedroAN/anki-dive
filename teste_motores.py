@@ -1,15 +1,19 @@
 """O Freefall de verdade com tela, mouse, teclado e modelo falsos: python teste_motores.py"""
 import asyncio
 import contextlib
+import ctypes
 import io
 import os
 import tempfile
+import threading
+import time
 import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
 
 pasta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ |= {"FREEFALL_DATA_DIR": pasta.name, "FREEFALL_RUNS_DIR": pasta.name}
+os.environ["FREEFALL_APP_RESPONSE_TIMEOUT_S"] = "0.1"  # a tela falsa nunca muda: esperar 1,5 s por ela não testa nada
 
 import freefall.act.backend as ab  # noqa: E402
 import freefall.act.interrupt as ai  # noqa: E402
@@ -23,12 +27,22 @@ from PIL import Image  # noqa: E402
 import agentes  # noqa: E402
 import motores  # noqa: E402
 import rapido  # noqa: E402
-from olho import Alvo  # noqa: E402
+from olho import Alvo, Controle  # noqa: E402
+
+
+def _proibido(*a, **k):
+    raise AssertionError(f"um teste tentou agir no computador: {a}")
+
+
+# Os testes nunca abrem, digitam, clicam nem mexem em janela de verdade.
+motores.janelas.WindowsBackend = motores.janelas.os.startfile = motores.janelas.abre_no_explorador = motores.janelas.atalhos.abre = _proibido
+motores.janelas.traz = motores.janelas._u32.PostMessageW = motores.janelas._u32.ShowWindow = motores.janelas._u32.keybd_event = _proibido
 
 BUSCA = Alvo("Caixa de pesquisa", "campo", False, "searchhost.exe")
 ENVIAR = Alvo("Enviar", "botão", False, "chrome.exe")
 ARQUIVO = Alvo("prova.docx", "item de lista", False, "explorer.exe")
 SENHA = Alvo("Senha", "campo", True, "chrome.exe")
+TERMINAL = Alvo("PowerShell", "documento", False, "windowsterminal.exe")
 ABRE = ["press win", 'type "calculadora"', "press return"]
 
 
@@ -49,7 +63,7 @@ class Roteiro(agentes.Agente):
         pass
 
     async def pede(self, texto, jpeg):
-        maos = self.ponte.maos
+        maos, type(self).pedido = self.ponte.maos, texto
         for lote in type(self).lotes:
             if type(self).mexeu:
                 maos.cerebro.interrupt("user mouse")
@@ -63,6 +77,11 @@ class Roteiro(agentes.Agente):
 
 
 class Fluxo(unittest.TestCase):
+    botoes = []  # o que a lista de botões da tela mostra
+
+    def setUp(self):
+        motores.conversa.esquece()
+
     @classmethod
     def setUpClass(cls):
         rapido.instala()
@@ -73,13 +92,13 @@ class Fluxo(unittest.TestCase):
             (cb, "make_backend", lambda *a, **k: Tela()), (ab, "make_input_backend", lambda live: DryRunBackend()),
             (ai, "UserInputMonitor", monitor), (loop, "acting", contextlib.nullcontext), (rapido.winsound, "Beep", lambda *a: None),
             (rapido, "ESPERA_AUTORIZACAO_S", 0.3), (motores.confianca, "acha", lambda p: "x.exe"),
-            (motores.Cerebro, "_assenta", lambda self: asyncio.sleep(0)),
+            (motores.Cerebro, "_assenta", lambda self: asyncio.sleep(0)), (motores, "mesa", NS(controles=lambda: cls.botoes)),
         ):  # fmt: skip
             p = mock.patch.object(alvo, nome, valor)
             p.start()
             cls.addClassCleanup(p.stop)
 
-    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim=""):
+    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente=""):
         """Devolve (linhas que rodaram, perguntas feitas, falas, saída)."""
         feitas, falas, saida = [], [], io.StringIO()
         Roteiro.lotes, Roteiro.respostas, Roteiro.mexeu, Roteiro.no_meio, Roteiro.no_fim = lotes, [], mexeu, no_meio, no_fim
@@ -101,7 +120,7 @@ class Fluxo(unittest.TestCase):
         while not rapido.avisos.empty():
             rapido.avisos.get()
         motor = "chatgpt:x" if chatgpt else "claude-code:x"
-        with mock.patch.object(motores, "olho", NS(sob=lambda x, y: sob, foco=lambda: foco)), \
+        with mock.patch.object(motores, "olho", NS(sob=lambda x, y: sob, foco=lambda: foco, frente=lambda: frente)), \
              mock.patch.object(motores.Cerebro, "_dispatch", dispatch), mock.patch.object(motores, "ao_falar", falas.append), \
              mock.patch.object(motores.chatgpt.ChatGPTProvider, "stream", escreve), contextlib.redirect_stdout(saida):  # fmt: skip
             cli.main(["run", "--text", pedido, "--provider", motor, "--decider", "local", "--quiet", "--live", "--yes-live"])
@@ -117,6 +136,40 @@ class Fluxo(unittest.TestCase):
         texto, imagens = Roteiro.respostas[0]
         self.assertIn("press return (ok)", texto)
         self.assertTrue(imagens[0].startswith(b"\xff\xd8"))
+
+    def autoriza(self, *avisos, linhas=("click 60 40",), aparece=None):
+        """A pessoa toca o Ctrl na pergunta. O vigia do Freefall avisa o cérebro
+        de tudo o que ela mexe, inclusive do próprio Ctrl."""
+
+        def pessoa():
+            rapido.perguntando.wait(5)
+            for motivo in (*avisos, "user key_down"):
+                cli.asyncio.laco.call_soon_threadsafe(rapido.cerebro.interrupt, motivo, 0xA2, time.monotonic())
+            if aparece:
+                motores.olho.sob = lambda x, y: aparece
+            time.sleep(0.05)
+            rapido.tecla_tocada()
+
+        t = threading.Thread(target=pessoa)
+        t.start()
+        feitas, perguntas, *_ = self.roda("Leia essa página", list(linhas), ["press pageup"], sob=ENVIAR, foco=BUSCA)
+        t.join()
+        self.assertEqual(perguntas, ['clicar em "Enviar"'])
+        return feitas
+
+    def test_toque_autoriza_e_a_acao_roda(self):
+        self.assertEqual(self.autoriza(), ["click 60 40", "press pageup"])
+
+    def test_encostar_no_touchpad_nao_cancela_o_que_a_pessoa_autorizou(self):
+        """O touchpad fica ao lado do Ctrl: a ação autorizada era descartada e a IA perguntava de novo."""
+        self.assertEqual(self.autoriza("user mouse_move"), ["click 60 40", "press pageup"])
+
+    def test_se_a_tela_mudou_o_sim_antigo_nao_vale(self):
+        self.assertEqual(self.autoriza("user mouse_down"), ["press pageup"], "a pessoa clicou em outra coisa")
+        segura = ["move 60 40", "hold mouse"]  # cai onde o ponteiro estiver
+        self.assertEqual(self.autoriza("user mouse_move", linhas=segura), ["move 60 40", "press pageup"])
+        self.assertEqual(self.autoriza(aparece=ARQUIVO), ["press pageup"], "o botão autorizado não está mais ali")
+        self.assertIn("screen changed", Roteiro.respostas[0][0])
 
     def test_apagar_sem_autorizacao_para_tudo(self):
         feitas, perguntas, _, saida = self.roda("Apague a prova", ["click 60 40", "press del", "press return"], ABRE, sob=ARQUIVO, foco=ARQUIVO)
@@ -136,8 +189,9 @@ class Fluxo(unittest.TestCase):
         self.assertEqual((feitas[:3], perguntas), (ABRE, []))
 
     def test_pedido_novo_nao_leva_os_antigos(self):
-        """Todo pedido que não terminava ficava em disco e ia junto com os seguintes."""
+        """Todo pedido que não terminava ficava em disco e ia, como tarefa, junto com os seguintes."""
         self.assertIn("stopped", self.roda("Apague o relatório da Maria", ["press del"], foco=ARQUIVO)[3])
+        motores.conversa.esquece()  # a memória da sessão é outra coisa, e tem teste próprio
         self.roda("Abra a calculadora", ['done "ok"'], chatgpt=True)
         enviado = " ".join(str(m.content) for m in self.mensagens)
         self.assertIn("calculadora", enviado)
@@ -155,18 +209,120 @@ class Fluxo(unittest.TestCase):
         self.assertEqual(rapido.sobra(), "agora abre o Chrome")
         self.assertEqual(rapido.sobra(), "")
 
-    def test_modo_rapido_muda_a_instrucao_e_a_fila_do_chatgpt(self):
-        self.addCleanup(agentes.ligeiro.clear)
-        gpt = motores.chat("gpt-6-luna")
-        self.assertNotIn("serviceTier", gpt._thread_params("x"))
+    def liga(self, *modos):
+        for modo in modos:
+            modo.set()
+            self.addCleanup(modo.clear)
+
+    def test_modo_rapido_muda_a_instrucao_e_continua_perguntando(self):
         self.assertIn("clearly people talking", agentes.instrucoes())
-        agentes.ligeiro.set()
-        self.assertEqual(gpt._thread_params("x")["serviceTier"], "priority")
+        self.liga(agentes.ligeiro)
         self.assertIn("without asking back", agentes.instrucoes())
         self.roda("aquele negócio lá", ['done "ok"'], chatgpt=True)
         self.assertIn("hands-free", self.mensagens[-1].content)
-        # Enviar e apagar continuam perguntando.
         self.assertEqual(self.roda("Leia essa página", ["click 60 40"], sob=ENVIAR)[:2], ([], ['clicar em "Enviar"']))
+
+    def test_fast_so_quando_a_pessoa_liga(self):
+        """O modo rápido entrava sozinho na fila do ChatGPT que gasta mais do plano."""
+        gpt = motores.chat("gpt-6-luna")
+        self.liga(agentes.ligeiro, agentes.livre)
+        self.assertNotIn("serviceTier", gpt._thread_params("x"))
+        self.liga(agentes.fast)
+        self.assertEqual(gpt._thread_params("x")["serviceTier"], "priority")
+
+    def test_permissao_total_nao_pergunta_nem_recusa(self):
+        """Inclui o que o próprio Freefall recusa ou sempre pergunta."""
+        casos = (
+            (["click 60 40"], ENVIAR), (["press del", "press shift+del"], ARQUIVO), (['type "minha senha"', "press return"], SENHA),
+            (['type "rm -rf /tmp/x"', "press return"], TERMINAL), (["press alt+f4", "press win+l"], None),
+        )  # fmt: skip
+        for linhas, onde in casos:
+            with self.subTest(linhas=linhas):
+                agentes.livre.clear()
+                self.assertNotEqual(self.roda("Leia essa página", linhas, sob=onde, foco=onde)[0], linhas)
+                self.liga(agentes.livre)
+                self.assertEqual(self.roda("Leia essa página", linhas, sob=onde, foco=onde)[:2], (linhas, []))
+        feitas, perguntas, *_ = self.roda("Leia essa página", [*casos[3][0], 'done "ok"'], foco=TERMINAL, chatgpt=True)
+        self.assertEqual((feitas[:2], perguntas), (casos[3][0], []))
+        self.assertIn("full permission", agentes.instrucoes())
+
+    def test_endereco_na_barra_do_navegador_nao_pergunta(self):
+        """Três pedidos pararam aqui em 27/12: o navegador não diz que o cursor está na barra."""
+        site = ["press ctrl+l", 'type "github.com\\n"']
+        self.assertEqual(self.roda("Acessa o GitHub e entra na conta", site, frente="chrome.exe")[:2], (site, []))
+        em_dois = ["press ctrl+t", 'type "dose de adrenalina"', "press return"]
+        self.assertEqual(self.roda("Pesquisa aí", em_dois, frente="msedge.exe")[:2], (em_dois, []))
+        # No WhatsApp, Ctrl+L não leva a barra nenhuma. Depois de clicar na página, também não vale.
+        self.assertEqual(self.roda("Manda oi pra Ana", site, frente="whatsapp.exe")[1], ["apertar Enter sem saber onde"])
+        self.assertTrue(self.roda("Manda oi pra Ana", ["press ctrl+l", "click 60 40", 'type "oi\\n"'], sob=BUSCA, frente="chrome.exe")[1])
+
+    def test_botao_pelo_numero_vira_clique_conferido(self):
+        """A lista de botões da tela, ideia do BUA Dive: o modelo não adivinha a posição."""
+        self.addCleanup(setattr, Fluxo, "botoes", [])
+        ex, ey = (ctypes.windll.user32.GetSystemMetrics(i) / n for i, n in ((0, 640), (1, 360)))  # a imagem é reduzida
+        ponto = lambda x, y: (int((x + 0.5) * ex) - 30, int((y + 0.5) * ey) - 9, 60, 18)  # noqa: E731
+        Fluxo.botoes = [Controle("Buscar", "campo", *ponto(140, 50)), Controle("Enviar", "botão", *ponto(230, 50))]
+        for chatgpt in (False, True):
+            cliques = []
+            with mock.patch.object(motores.Cerebro, "_executa", self.anota(cliques)):
+                lote = ["press #1", 'type #1 "dengue"', *(['done "ok"'] if chatgpt else [])]
+                feitas, perguntas, *_ = self.roda("Pesquisa dengue", lote, sob=BUSCA, foco=BUSCA, chatgpt=chatgpt)
+            self.assertEqual(perguntas, [])
+            self.assertEqual(cliques[:3], [("click", 140, 50), ("click", 140, 50), ("type", "dengue")])
+        self.assertIn('#2 button "Enviar" @230,50', Roteiro.pedido)
+        self.assertEqual(self.roda("Leia essa página", ["press #2"], sob=ENVIAR)[:2], ([], ['clicar em "Enviar"']))
+
+    @staticmethod
+    def anota(lista):
+        async def executa(cerebro, cmd, quadro):
+            a = cmd.args
+            lista.append((cmd.verb, a["x"], a["y"]) if "x" in a else (cmd.verb, a.get("text", a.get("keys"))))
+            return motores.ExecResult(cmd, posted_t=cerebro.clock.now())
+
+        return executa
+
+    def test_abrir_pelo_nome(self):
+        """No Windows o Freefall recusava o comando open."""
+        with mock.patch.object(motores.janelas, "abre", lambda nome: nome):
+            self.assertEqual(self.roda("Abra o Word", ['open "Word"', 'type "oi"'], foco=BUSCA)[0], ['open "Word"', 'type "oi"'])
+
+    def test_linha_que_falha_nao_encerra_a_tarefa_nem_deixa_o_resto_rodar(self):
+        """Uma linha que falhava encerrava tudo, sem o modelo poder tentar de outro jeito."""
+        with mock.patch.object(motores.janelas, "abre", lambda nome: ""):
+            for chatgpt in (False, True):
+                saida = self.roda("Abra o Wrod", ['open "Wrod"', 'type "oi"'], ["press win", 'done "ok"'], foco=BUSCA, chatgpt=chatgpt)[3]
+                self.assertNotIn("result: stopped", saida)
+                self.assertIn("SKIPPED type", saida)
+                self.assertRegex(saida, r"cmd (2\.1|3\.3)  press win")
+                self.assertTrue(chatgpt or "nothing with this name" in Roteiro.respostas[0][0])
+
+    def test_no_anki_a_nota_e_um_botao(self):
+        """ "Dá a nota" virava "nota 7 de 10", sem apertar nada no Anki."""
+        for frente in (True, False):
+            with mock.patch.object(motores.anki, "na_frente", lambda: frente):
+                self.roda("Dá a nota", ["press 3"])
+                self.assertEqual("never a score" in Roteiro.pedido, frente)
+                self.roda("Dá a nota", ["press 3", 'done "ok"'], chatgpt=True)
+                self.assertEqual("never a score" in str(self.mensagens), frente)
+
+    def test_regra_nao_e_coisa_para_fazer_agora(self):
+        """O modelo mais rápido avaliou um cartão ao ouvir "quando eu responder, dá a nota"."""
+        for fala, regra in (("Quando eu responder, dá a nota", True), ("Dá a nota", False)):
+            self.roda(fala, [])
+            self.assertEqual("touch nothing" in Roteiro.pedido, regra, fala)
+            self.roda(fala, ['done "ok"'], chatgpt=True)
+            self.assertEqual("touch nothing" in str(self.mensagens), regra, fala)
+
+    def test_ia_lembra_do_que_foi_pedido_antes(self):
+        regra = "Quando eu responder, mostra a resposta e marca bom"
+        for chatgpt in (False, True):
+            motores.conversa.esquece()
+            self.roda(regra, ["press win", 'done "Combinado"'], foco=BUSCA, chatgpt=chatgpt)
+            self.roda("Infarto agudo", ["press win", 'done "Marquei bom"'], foco=BUSCA, chatgpt=chatgpt)
+            enviado = self.mensagens[-1].content if chatgpt else Roteiro.pedido
+            self.assertIn(f'- user: "{regra}"', enviado)
+            self.assertIn("Standing rules", enviado)
+        self.assertEqual(motores.conversa.combinados(), [regra])
 
     def test_pessoa_mexeu_no_mouse_nada_roda_as_cegas(self):
         feitas, *_ = self.roda("Abra a calculadora", ABRE, foco=BUSCA, mexeu=True)

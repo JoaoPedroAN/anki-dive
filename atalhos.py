@@ -10,9 +10,11 @@ import subprocess
 import threading
 import unicodedata
 
+import comandos
 from juizo import CHAMADO
 
 _GENTILEZA = r"(?:por favor|por gentileza|agora|entao|ok|ai|la|pra mim|para mim|pode|voce pode)"
+_GENTILEZA_CRUA = r"(?:por favor|por gentileza|please|agora|ent[ãa]o|ok|a[íi]|l[áa]|(?:pra|para) mim|voc[êe] pode|pode)"
 _LIGA = r"(?: (?:o|a|os|as|um|uma|no|na|em|para|pra|pro|de|do|da|com|the|meu|minha))*"
 
 
@@ -23,14 +25,29 @@ def limpa(texto: str) -> str:
     return re.sub(rf"^(?:{_GENTILEZA} )+|(?: {_GENTILEZA})+$", "", t)
 
 
+def crua(texto: str) -> str:
+    """A frase como foi escrita, com acentos, sem o chamado nem a gentileza."""
+    t = " ".join(CHAMADO.sub("", texto).split()).strip(" .!?,;")
+    return re.sub(rf"^(?:{_GENTILEZA_CRUA}[\s,]+)+|(?:[\s,]+{_GENTILEZA_CRUA})+$", "", t, flags=re.I)
+
+
 # ---------------------------------------------------------------------- Anki
 # O botão se chama "De novo", mas todo mundo diz "errei". "Clica de novo" é
 # outra coisa (repetir o clique): para o botão, "clica em de novo".
 _NOTAS = {"errei": "errei", "errado": "errei", "errada": "errei", "de novo": "errei", "dificil": "difícil", "facil": "fácil",
-          **dict.fromkeys(("bom", "boa", "bons", "bon", "bone", "bones", "bong"), "bom")}  # fmt: skip
+          **dict.fromkeys(("bom", "boa", "bons", "bon", "bone", "bones", "bong", "bond", "bonus"), "bom")}  # fmt: skip
 _BOTAO = re.compile(
     r"(?:(clic\w+|cliqu\w+|click\w*|apert\w+|marc\w+|marqu\w+|escolh\w+|coloc\w+|bota|poe|nota|botao)(?: (?:em|no|na|o|a|como|de|botao))*"
-    r"|(foi|esse foi|essa foi|eu)) (errei|errado|errada|(?<=(?:em|no) )de novo|dificil|boa|bo[mn]s?|bones?|bong|facil)(?: essa| esse)?"
+    r"|(foi|esse foi|essa foi|eu)) (errei|errado|errada|(?<=(?:em|no) )de novo|dificil|boa|bo[mn]s?|bones?|bon[gd]|bonus|facil)(?: essa| esse)?"
+)
+# Como o reconhecedor às vezes escreve "clica em", "errei" e "desfazer". Vale só
+# com um cartão na tela e só com o verbo na frente: "é raiva" pode ser resposta.
+_SOA_COMO = (
+    (re.compile(r"^vou (?=clic|apert|marc)|^esse (?=botao )"), ""),
+    (re.compile(r"^(?:(?:fica|fique|ficar|explica|clicking|nutrite|(?:o )?escrito) (?:em|no)|fiquem|ficarem|um tri(?:cam|king))(?= )"), "clica em"),
+    (re.compile(r"^(\w+)(?: (?:em|no|e|o|a))* (?:errar|er?rei|rei|irei|error|array)$"), r"\1 em errei"),
+    (re.compile(r"^(?:erei|irei)$"), "errei"),
+    (re.compile(r"^(?:e|di)sfazer$"), "desfazer"),
 )
 _MOSTRAR = re.compile(r"(?:me )?(?:mostr\w+|v[eê]r?|vej\w+|vir\w+|revel\w+|abr\w+|show)(?: me)?(?: a| o| the)? (?:respostas?|verso|answer|carta|cartao)")
 _LER = re.compile(r"(?:le|leia|ler|ouvir|repete|repita|repetir)(?: em voz alta)?(?: (?:a|o|essa|esse|de))*(?: (pergunta|questao|cartao|carta|frente|resposta|verso|novo|isso))?")
@@ -38,6 +55,8 @@ _DESFAZER = re.compile(r"(?:desf(?:az|azer|aca)|volt(?:a|ar|e))(?: (?:isso|a not
 
 
 def _anki(t: str, lado: str, frente: bool, solto: bool):
+    for errado, certo in _SOA_COMO if frente else ():
+        t = errado.sub(certo, t)
     if _MOSTRAR.fullmatch(t) or frente and lado == "pergunta" and t in ("resposta", "mostra", "mostrar"):
         return "anki", "mostrar"
     if (m := _BOTAO.fullmatch(t)) and (m[1] or frente and lado == "resposta"):
@@ -51,41 +70,44 @@ def _anki(t: str, lado: str, frente: bool, solto: bool):
     return None
 
 
-def frases_do_anki(lado: str) -> dict[str, str]:
-    """O que dá para pedir agora, para o ouvido comparar com o som. Ficam de
-    fora "bom" sozinho, igual demais a "hum", e "de novo", que a transcrição
-    sempre acerta: aqui ele só concorre, para ruído não virar nota."""
-    f = {"desfazer": "desfazer", "desfaz": "desfazer", "ler de novo": "ler", "de novo": ""}
-    if lado == "pergunta":
-        f |= {x: "mostrar" for x in ("mostrar resposta", "mostrar a resposta", "mostra a resposta", "mostre a resposta", "resposta")}
-        f |= {x: "ler" for x in ("leia a pergunta", "lê a pergunta")}
-    elif lado == "resposta":
-        f |= {v + n: n for n in ("errei", "difícil", "bom", "fácil") for v in ("clica em ", "clique em ")}
-        f |= {"errei": "errei", "errei essa": "errei", "marca errei": "errei", "errado": "errei", "difícil": "difícil", "fácil": "fácil"}
-        f |= {"leia a resposta": "ler"}
-    return f
-
-
 # ----------------------------------------------------------------- Freefall
-_MODO = re.compile(r"(?:(lig\w+|ativ\w+|entr\w+|desl\w+|desativ\w+|sai\w*)" + _LIGA + r" )?modo (rapido|turbo|livre|normal|cuidadoso|seguro)")
+_ACENDE = r"(lig\w+|ativ\w+|entr\w+|us[ae]r?|mud[ae]r?|troc\w+|pass[ae]r?|coloc\w+|bot[ae]|vai|volt[ae]r?|desl\w+|desativ\w+|sai\w*|tir\w+)"
+# A permissão total só com ordem clara: "sem restrição" pode ser uma resposta.
+_MODO = re.compile(
+    rf"(?:{_ACENDE}{_LIGA} )?(?:modo(?: de)? (?:(rapido|turbo|normal|cuidadoso|seguro)"
+    r"|(permissao total|acesso total|total|sem travas?|sem restric(?:ao|oes)|livre|irrestrito))|(permissao total))"
+)
+_SOA_MODO = re.compile(r"\b(?:modo|movel|moro|mago|mogou) (rapido|cuidadoso)s?$")  # como às vezes é ouvido
+_TRAVAS = re.compile(r"(tir\w+|desl\w+|remov\w+)?(?:lig\w+|volt\w+|coloc\w+|bot[ae]|poe)?(?: todas)?(?: com)?(?: as)? travas(?: de volta| todas)?")
+_FAST = re.compile(rf"(?:{_ACENDE}|legal){_LIGA}(?: modo)? (?:fast|feste?|fast[eo])(?: do chat ?gpt| do codex)?")
+_ESQUECE = re.compile(r"esquec\w+ (?:tudo|isso tudo|o que (?:a gente )?combin\w+|a conversa|as regras)|nova conversa|comec\w+ de novo a conversa")
 _TROCA = r"(?:us\w+|troc\w+|mud\w+|passa\w*|coloc\w+)"
 _EMPRESA = re.compile(_TROCA + _LIGA + r" (claude|cloud|chat ?gpt|gpt|antigravity|anti gravity|gemini)")
 _MODELO = re.compile(rf"(?:{_TROCA}{_LIGA} )?modelo (?:mais )?(rapido|leve|barato|simples|medio|forte|avancado|inteligente)")
-_LEITURA = re.compile(r"(lig\w+|ativ\w+|desl\w+|desativ\w+|par\w+)" + _LIGA + r" leitura")
+_LEITURA = re.compile(r"(lig\w+|ativ\w+|desl\w+|desativ\w+|tir\w+|par\w+)" + _LIGA + r" leitura")
+_SAIR = ("desl", "desativ", "sai", "tir", "par")
 _EMPRESAS = {"claude": "claude-code", "cloud": "claude-code", "antigravity": "antigravity", "gemini": "antigravity"}
 _NIVEIS = {"rapido": 0, "leve": 0, "barato": 0, "simples": 0, "medio": 1, "forte": 2, "avancado": 2, "inteligente": 2}
 
 
 def _freefall(t: str):
+    t = _SOA_MODO.sub(r"modo \1", t)
     if m := _MODO.fullmatch(t):
-        sai = (m[1] or "").startswith(("desl", "desativ", "sai"))
-        return "modo", "rápido" if (m[2] in ("rapido", "turbo", "livre")) != sai else "cuidadoso"
+        if (m[1] or "").startswith(_SAIR):
+            return "modo", "cuidadoso" if m[2] else "anterior"
+        return "modo", "total" if m[3] or m[4] else "rápido" if m[2] in ("rapido", "turbo") else "cuidadoso"
+    if m := _TRAVAS.fullmatch(t):
+        return "modo", "total" if m[1] else "anterior"
+    if m := _FAST.fullmatch(t):
+        return "fast", not (m[1] or "").startswith(_SAIR)
+    if _ESQUECE.fullmatch(t):
+        return "esquecer", ""
     if m := _EMPRESA.fullmatch(t):
         return "empresa", _EMPRESAS.get(m[1].replace("anti gravity", "antigravity"), "chatgpt")
     if m := _MODELO.fullmatch(t):
         return "modelo", _NIVEIS[m[1]]
     if m := _LEITURA.fullmatch(t):
-        return "leitura", m[1].startswith(("lig", "ativ"))
+        return "leitura", not m[1].startswith(_SAIR)
     return None
 
 
@@ -93,7 +115,6 @@ def _freefall(t: str):
 _VOLUME = re.compile(r"(aument\w+|sob\w+|diminu\w+|abaix\w+|baix\w+)(?: um pouco)?(?: o)? (?:volume|som)(?: um pouco)?")
 _MUSICA = re.compile(r"(?:paus\w+|continu\w+|despaus\w+)(?: a| o)? (?:musica|video)")
 _MUDO = re.compile(r"(?:tir\w+|deslig\w+|silenci\w+|volt\w+|lig\w+|corta)(?: o)? som|mudo")
-_ABRIR = re.compile(r"(?:abr\w+|open|inici\w+)(?: (?:o|a|os|as|the|meu|minha|aplicativo|programa))* (.+)")
 
 
 def entende(texto: str, lado: str = "", frente: bool = False, solto: bool = False):
@@ -110,9 +131,8 @@ def entende(texto: str, lado: str = "", frente: bool = False, solto: bool = Fals
         return "som", "mudo"
     if _MUSICA.fullmatch(t):
         return "som", "pausa"
-    if (m := _ABRIR.fullmatch(t)) and (p := programas.acha(m[1])):
-        return "abrir", p
-    return None
+    # Com um cartão na frente, uma palavra só é a resposta dele, não um comando.
+    return comandos.entende(crua(texto), t, solto and not (lado and frente), programas.acha)
 
 
 class Programas:
@@ -125,7 +145,7 @@ class Programas:
     APELIDOS = {
         "chrome": "google chrome", "google": "google chrome", "edge": "microsoft edge", "zap": "whatsapp", "whats": "whatsapp",
         "whats app": "whatsapp", "vs code": "visual studio code", "explorador": "explorador de arquivos",
-        "arquivos": "explorador de arquivos", "ankey": "anki", "anky": "anki", "anti": "anki", "enki": "anki", "anke": "anki",
+        "arquivos": "explorador de arquivos", "worst": "word", "ward": "word", "world": "word", "ankey": "anki", "anky": "anki", "anti": "anki", "enki": "anki", "anke": "anki",
     }  # fmt: skip
 
     def __init__(self):

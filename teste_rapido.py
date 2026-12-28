@@ -1,7 +1,10 @@
 """Regras do pop-up, sem rede, sem tela e sem mexer no mouse: python teste_rapido.py"""
 import asyncio
+import concurrent.futures as cf
+import ctypes
 import io
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,19 +15,33 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
 
+from comtypes import COMError
+
 import agentes
 import anki
 import atalhos
+import comandos
 import confianca
+import janelas
 import juizo
 import leitor
 import rapido
 import uso
 from freefall.commands import parse_line
 from freefall.config import Config
-from olho import Alvo
+from olho import Alvo, Controle, Olho
 
-CTRL = rapido.TECLAS["ctrl direito"]
+
+def _proibido(*a, **k):
+    raise AssertionError(f"um teste tentou agir no computador: {a}")
+
+
+# Os testes nunca abrem, digitam, clicam nem mexem em janela de verdade.
+janelas.WindowsBackend = janelas.os.startfile = janelas.abre_no_explorador = janelas.atalhos.abre = _proibido
+janelas.traz = janelas._u32.PostMessageW = janelas._u32.ShowWindow = janelas._u32.keybd_event = _proibido
+
+CTRL, CTRL_DIREITO, ALT_GR, LETRA_C, DELETE = 0xA2, 0xA3, 0xA5, 0x43, 0x2E  # o notebook da pessoa só tem o Ctrl esquerdo
+MOVE, CLICA, SOLTA, RODA = 0x200, 0x201, 0x202, 0x20A
 PEDIDOS = """Abra a calculadora.|Pesquisa aí o clima de Salvador.|Aumenta o volume.|Fecha essa janela.|Freefall, abre o Chrome.
 Free fall, apaga a luz|O que é isso na minha tela?|Rola a página pra baixo.|Você pode abrir o Obsidian?|Então, por favor, abre o Anki.
 Tá bom. Agora fecha a janela.|Manda mensagem pra Ana no WhatsApp.|Mande um e-mail para o professor.|Quero ver um vídeo no YouTube.
@@ -57,7 +74,7 @@ class Fala(unittest.TestCase):
             self.assertFalse(juizo.e_pedido(f), f)
 
     def test_conversa_e_frase_pela_metade_nao_viram_pedido(self):
-        for texto, metade, vale in (("Rola a página", False, 1.0), ("Rola a página", True, 0.0), ("Já tô indo", False, 0.0)):
+        for texto, metade, vale in (("Resume essa página", False, 1.0), ("Resume essa página", True, 0.0), ("Já tô indo", False, 0.0)):
             self.assertEqual(asyncio.run(rapido.dirigida(None, texto, metade))[0], vale, texto)
 
     def test_portugues_escrito_em_ingles_pelo_reconhecedor(self):
@@ -93,20 +110,30 @@ class Atalhos(unittest.TestCase):
             "Fácil.": "fácil", "Foi fácil": "fácil",
         }  # fmt: skip
         self.entende({t: ("anki", n) for t, n in notas.items()}, lado="resposta", frente=True)
-        fora = ("Clica de novo", "Que bom.", "É bom", "O paciente ficou bom", "Muito difícil essa vida", "Não errei", "Tá", "Bom.")
+        # Como o reconhecedor às vezes escreve essas mesmas frases.
+        self.entende({"Clique em \"Array\".": ("anki", "errei"), "Marca e rei.": ("anki", "errei"), "Irei": ("anki", "errei"),
+                      "Fiquem bom!": ("anki", "bom"), "Explica em fácil.": ("anki", "fácil"), "Disfazer.": ("anki", "desfazer")},
+                     lado="resposta", frente=True)  # fmt: skip
+        fora = ("Que bom.", "É bom", "O paciente ficou bom", "Muito difícil essa vida", "Não errei", "Tá", "Bom.", "Muito bom.", "Não é fácil",
+                "É raiva", "Do mundo", "Aí fica difícil")  # fmt: skip
         self.entende(dict.fromkeys(fora), lado="resposta", frente=True)
+        self.entende({"Clica de novo": ("clicar", "de novo")}, lado="resposta", frente=True)  # só se houver um botão com esse nome
 
     def test_bom_sozinho_so_no_modo_rapido(self):
         self.entende({"Bom.": ("anki", "bom"), "Bone.": ("anki", "bom"), "Que bom": None}, lado="resposta", frente=True, solto=True)
         self.entende({"Bone.": None, "Clica em bons.": ("anki", "bom")}, lado="resposta", frente=True)
 
     def test_anki_atras_de_outra_janela_so_com_o_nome_completo(self):
-        self.entende({"Clica em bom": ("anki", "bom"), "Errei": None, "Repete": None, "Desfazer": None}, lado="resposta")
-        self.entende({"Mostrar resposta": None, "Clica em bom": None, "Lê a pergunta": None})  # sem revisão, vai para a IA
+        self.entende({"Clica em bom": ("anki", "bom"), "Errei": None, "Repete": None}, lado="resposta")
+        self.entende({"Desfazer": None, "Desfaz isso": ("tecla", ("ctrl+z", "Desfeito"))}, lado="resposta")  # vale para a janela em uso
+        self.entende({"Mostrar resposta": None, "Clica em bom": ("clicar", "bom"), "Lê a pergunta": None})  # sem revisão, vai para a IA
 
     def test_comandos_do_proprio_freefall(self):
         self.entende({
             "Modo rápido.": ("modo", "rápido"), "Desliga o modo rápido": ("modo", "cuidadoso"), "Modo normal": ("modo", "cuidadoso"),
+            "Modo permissão total": ("modo", "total"), "Liga a permissão total.": ("modo", "total"), "Modo sem travas": ("modo", "total"),
+            "Desliga a permissão total": ("modo", "anterior"), "Livre": None, "Liga o Fast.": ("fast", True), "Desliga o fast do Codex": ("fast", False),
+            "Esquece tudo": ("esquecer", ""),
             "Usar o Cloud.": ("empresa", "claude-code"), "Muda para o ChatGPT": ("empresa", "chatgpt"),
             "Usa o modelo mais forte": ("modelo", 2), "Modelo rápido": ("modelo", 0), "Liga a leitura": ("leitura", True),
             "Desliga a leitura.": ("leitura", False), "Aumenta o volume.": ("som", "mais"), "Tira o som": ("som", "mudo"),
@@ -121,6 +148,270 @@ class Atalhos(unittest.TestCase):
         })  # fmt: skip
 
 
+class Comandos(unittest.TestCase):
+    """O que é feito na hora, sem IA. Ideia e lista vindas do BUA Dive."""
+
+    TECLAS = """ctrl+t: Nova aba. | Abre uma nova aba | New tab
+ctrl+w: Fecha essa aba | Close tab
+ctrl+shift+t: Reabre a última aba
+ctrl+tab: Próxima aba | Vai para a próxima aba
+alt+left: Volta a página | Go back
+f5: Atualiza a página | Refresh
+ctrl+c: Copia isso | Copy that
+ctrl+v: Cola aqui | Paste
+ctrl+z: Desfaz | Undo
+ctrl+a: Seleciona tudo
+ctrl+s: Salva o documento
+ctrl+=: Aumenta o zoom
+win+d: Minimiza tudo | Mostra a área de trabalho
+alt+tab: Troca de janela
+ctrl+end: Vai para o final da página
+ctrl+home: Volta para o topo
+return: Aperta enter | Dá um enter
+escape: Aperta a tecla esc
+win+print: Tira um print"""
+
+    def setUp(self):
+        p = mock.patch.object(atalhos.programas, "lista", {})
+        p.start()
+        self.addCleanup(p.stop)
+        atalhos.programas.recebe([(n, "id " + n) for n in ("Google Chrome", "WhatsApp", "Word", "Anki", "Configurações")])
+
+    def test_teclas(self):
+        for li in self.TECLAS.splitlines():
+            teclas, _, frases_ = li.partition(": ")
+            for f in frases_.split(" | "):
+                self.assertEqual((atalhos.entende(f, solto=" " not in f) or ("", ("",)))[1][0], teclas, f)
+
+    def test_conversa_nao_vira_ordem(self):
+        """ "Fechou!" fechava a janela em uso e "Salve!" salvava."""
+        for solto in (False, True):
+            for f in ("Fechou!", "Fechado.", "Fechou a aba?", "Encerrou.", "Sobre a página", "Atualizou a página", "Copiou isso?", "Voltou a página",
+                      "Google Chrome", "Toque retal", "Vou fechar a aba depois", "Minimizou tudo"):  # fmt: skip
+                self.assertIsNone(atalhos.entende(f, solto=solto), f)
+        for f in ("Vai para o hospital", "Volta para a escola", "Pesquisa clínica", "Cola.", "Copia", "Salve!", "Desfaz", "Voltar", "Fechar", "Vai dar certo", "Volta aqui", "Passa a bola", "Traz a água", "Fecha a conta",
+                  "Type 2 diabetes", "Escolhe o filme"):  # fmt: skip
+            self.assertIsNone(atalhos.entende(f), f)
+        for f in ("Cola.", "Salve!", "Fecha", "Enter", "Desce"):
+            self.assertIsNone(atalhos.entende(f, "resposta", True, True), f"{f}: respondendo a um cartão")
+        self.assertFalse(juizo.e_pedido("Type 2 diabetes"))
+
+    def test_permissao_total_so_com_ordem_clara(self):
+        """ "Sem restrição" pode ser a resposta de um cartão."""
+        for f in ("Sem restrição", "Acesso total", "Irrestrito", "Livre", "Sem travas", "Total"):
+            self.assertIsNone(atalhos.entende(f, solto=True), f)
+        for f in ("Permissão total", "Modo sem restrição", "Modo total", "Tira todas as travas", "Muda para o modo sem travas"):
+            self.assertEqual(atalhos.entende(f), ("modo", "total"), f)
+        for f in ("Muda para o modo rápido", "Vai para o modo rápido"):
+            self.assertEqual(atalhos.entende(f), ("modo", "rápido"), f)
+        for f in ("Tira a permissão total", "Coloca as travas de volta"):
+            self.assertEqual(atalhos.entende(f), ("modo", "anterior"), f)
+        self.assertEqual(atalhos.entende("Volta para o modo cuidadoso"), ("modo", "cuidadoso"))
+
+    def test_fechar_pelo_nome(self):
+        for f, nome in {"Fecha o WhatsApp": "whatsapp", "Fecha o YouTube": "youtube", "Fecha o navegador": "navegador"}.items():
+            self.assertEqual(atalhos.entende(f), ("janela", ("fechar", nome)), f)
+        self.assertEqual(atalhos.entende("Fecha a aba do YouTube"), ("janela", ("fechar a aba", "youtube")))
+        self.assertEqual(atalhos.entende("Fecha a janela da prova final"), ("janela", ("fechar", "prova final")))
+        for f in ("Encerra o caso", "Fecha o canal arterial", "Fecha a boca"):
+            self.assertIsNone(atalhos.entende(f, solto=True), f"{f}: poderia fechar uma janela com essa palavra no título")
+
+    def fecha(self, nome, abertas, acao="fechar", titulo="YouTube - Google Chrome"):
+        """O que `janela` faz com as janelas `abertas`: (mensagens, teclas)."""
+        fechadas, teclas = [], []
+        frente = NS(GetForegroundWindow=lambda: abertas[0][0], PostMessageW=lambda h, m, *_: fechadas.append((h, m)), ShowWindow=None)
+        aba = lambda h, serve: any(serve(t) for t in ("Prova", "Aula de ECG - YouTube"))  # noqa: E731
+        with mock.patch.object(janelas, "lista", lambda: abertas), mock.patch.object(janelas, "_u32", frente), \
+             mock.patch.object(janelas, "aperta", teclas.append), mock.patch.object(janelas, "traz", lambda h: True), \
+             mock.patch.object(janelas, "olho", NS(aba=aba)), mock.patch.object(janelas, "_titulo", lambda h: titulo):  # fmt: skip
+            motivo = janelas.janela(acao, nome)
+        return motivo, fechadas, teclas
+
+    def test_fechar_um_site_fecha_so_a_aba(self):
+        """ "Fecha o YouTube" fechava o navegador com todas as abas."""
+        chrome, word = (7, "YouTube - Google Chrome", "chrome.exe"), (9, "Prova.docx - Word", "winword.exe")
+        self.assertEqual(self.fecha("youtube", [chrome, word]), ("", [], ["ctrl+w"]))
+        self.assertEqual(self.fecha("chrome", [chrome, word]), ("", [(7, 0x10)], []))
+        self.assertEqual(self.fecha("word", [chrome, word]), ("", [(9, 0x10)], []))
+        self.assertEqual(self.fecha("", [chrome, word]), ("", [(7, 0x10)], []))
+        self.assertEqual(self.fecha("prova", [word]), ("", [(9, 0x10)], []))
+        self.assertEqual(self.fecha("google", [chrome, word])[1:], ([], []), "nenhuma aba do Google aberta: não fecha o Chrome")
+        atras = (7, "Prova - Google Chrome", "chrome.exe")
+        self.assertEqual(self.fecha("youtube", [atras], titulo="Aula de ECG - YouTube - Google Chrome"), ("", [], ["ctrl+w"]))
+        with mock.patch.object(janelas.time, "sleep"), mock.patch.object(janelas.time, "monotonic", iter(range(99)).__next__):
+            motivo, fechadas, teclas = self.fecha("youtube", [atras], titulo="Prova - Google Chrome")
+        self.assertTrue(motivo, "a aba não chegou a aparecer: não fecha outra no lugar")
+        self.assertEqual((fechadas, teclas), ([], []))
+
+    def test_o_guia_so_promete_o_que_funciona(self):
+        guia = (Path(__file__).parent / "LEIA-ME.md").read_text("utf-8")
+        tabela = guia[guia.index("## O que é feito sem IA") : guia.index("- O que não se encaixa")].splitlines()[3:]
+        ditas = [(f, "Anki." in li or "cartão" in li) for li in tabela if li.startswith("|") for f in re.findall(r'"([^"]+)"', li.split("|")[1])]
+        self.assertGreater(len(ditas), 40)
+        for f, no_anki in ditas:
+            self.assertTrue(any(atalhos.entende(f, lado, no_anki) for lado in (("pergunta", "resposta") if no_anki else ("",))), f)
+
+    def test_nome_da_pagina_sem_o_do_navegador(self):
+        for titulo, pagina in {
+            "sepse - Pesquisa Google - Google Chrome": "sepse - Pesquisa Google", "YouTube - Google Chrome": "YouTube", "Prova.docx - Word": "Prova.docx - Word",
+            "Ensaio Beta e mais 2 páginas - Pessoal — Microsoft\u200b Edge": "Ensaio Beta", "Nova guia - Google Chrome – Ana (Casa)": "Nova guia",
+        }.items():  # fmt: skip
+            self.assertEqual(janelas._pagina(titulo), pagina)
+
+    def test_fecha_essa_no_navegador_fecha_so_a_aba(self):
+        """ "Fecha essa aba" às vezes chega como "Fecha essa": fecharia tudo."""
+        chrome, word = (7, "YouTube - Google Chrome", "chrome.exe"), (9, "Prova.docx - Word", "winword.exe")
+        for f in ("Fecha essa.", "Fecha isso"):
+            self.assertEqual(atalhos.entende(f), ("janela", ("fechar isto", "")), f)
+        self.assertEqual(atalhos.entende("Fecha essa janela"), ("janela", ("fechar", "")))
+        self.assertEqual(self.fecha("", [chrome, word], "fechar isto"), ("", [], ["ctrl+w"]))
+        self.assertEqual(self.fecha("", [word, chrome], "fechar isto"), ("", [(9, 0x10)], []))
+
+    def test_como_o_reconhecedor_escreve_as_ordens(self):
+        """Medido com cinco vozes, com e sem ruído de sala."""
+        for ouvi, dito in {
+            "Fecham a janela.": "Fecha a janela", "Fashion Youtube": "Fecha o YouTube", "Abriu o YouTube.": "Abre o YouTube", "Próxima água.": "Próxima aba",
+            "Abre uma nova reba.": "Abre uma nova aba", "Pula a página para baixo.": "Rola a página para baixo", "Se abre a última aba.": "Reabre a última aba",
+            "Aperta em ter.": "Aperta enter", "Modo Rápidos": "Modo rápido", "Moro cuidadoso.": "Modo cuidadoso", "Legal Fast": "Liga o Fast",
+            "Desliga o fasto.": "Desliga o Fast", "Pesquisa a sepse no Clube Med.": "Pesquisa sepse no PubMed", "Abre o worst.": "Abre o Word",
+        }.items():  # fmt: skip
+            self.assertIsNotNone(atalhos.entende(dito, solto=True), dito)
+            self.assertEqual(atalhos.entende(ouvi, solto=True), atalhos.entende(dito, solto=True), ouvi)
+        for f in ("Fecham a janela.", "Abriu o YouTube.", "Fecha essa água"):
+            self.assertIsNone(atalhos.entende(f), f"{f}: no modo cuidadoso pode ser conversa")
+
+    def test_area_de_trabalho_nao_e_janela_para_fechar(self):
+        """Fechar a área de trabalho abre a tela de desligar o computador."""
+        with mock.patch.object(janelas, "lista", lambda: []):
+            self.assertEqual(janelas.acha(""), 0)
+
+    def test_toda_tecla_existe(self):
+        """Uma combinação escrita errado só apareceria na hora de usar."""
+        for _, teclas, _ in comandos._TECLAS:
+            for t in teclas.split(" "):
+                self.assertTrue(t in janelas.CRUAS or parse_line(f"press {t}").verb == "press", t)
+        for t in comandos._NOMES_DE_TECLA.values():
+            self.assertEqual(parse_line(f"press {t}").verb, "press", t)
+
+    def test_rolagem(self):
+        for f, esperado in {"Rola a página para baixo": (1, 7), "Rola pra cima": (-1, 7), "Desce a página um pouco": (1, 3), "Scroll down": (1, 7),
+                            "Sobe bastante a tela": (-1, 14), "Rola para baixo bastante": (1, 14), "Desce": None, "Sobe aqui": None}.items():  # fmt: skip
+            self.assertEqual((atalhos.entende(f) or ("", None))[1], esperado, f)
+        self.assertEqual(atalhos.entende("Desce", solto=True), ("rolar", (1, 7)))
+
+    def test_sites_pastas_e_buscas(self):
+        for f, esperado in {
+            "Abre o YouTube": "https://www.youtube.com/", "Acessa o GitHub": "https://github.com/", "Open github": "https://github.com/",
+            "Entra no PubMed.": "https://pubmed.ncbi.nlm.nih.gov/", "Abre uol.com.br": "https://uol.com.br",
+            "Abre uol ponto com ponto br": "https://uol.com.br", "Abre a pasta Downloads": "shell:Downloads", "Abre a lixeira": "shell:RecycleBinFolder",
+            "Abre a pasta aulas de cardio": "", "Pesquisa critério de Duke no Google": "https://www.google.com/search?q=crit%C3%A9rio+de+Duke",
+            "Pesquisa sepse no PubMed": "https://pubmed.ncbi.nlm.nih.gov/?term=sepse",
+            "Abre o YouTube e procura por ausculta": "https://www.youtube.com/results?search_query=ausculta",
+            "Pesquisa no YouTube aula de ECG": "https://www.youtube.com/results?search_query=aula+de+ECG",
+            "Procura no Google por critério de Duke": "https://www.google.com/search?q=crit%C3%A9rio+de+Duke",
+            "Pesquisa hipertensão arterial": "https://www.google.com/search?q=hipertens%C3%A3o+arterial",
+        }.items():  # fmt: skip
+            acao = atalhos.entende(f)
+            self.assertTrue(acao and acao[0] in ("site", "pasta"), f)
+            self.assertEqual(acao[1][1], esperado, f)
+        self.assertEqual(atalhos.entende("Abre o WhatsApp"), ("abrir", ("WhatsApp", "id WhatsApp")), "instalado vale mais que o site")
+
+    def test_janelas_cliques_e_ditado(self):
+        for f, esperado in {
+            "Minimiza o Chrome": ("janela", ("minimizar", "chrome")), "Fecha a janela": ("janela", ("fechar", "")), "Fecha": None,
+            "Vai para o WhatsApp": ("ir", ("whatsapp", False)), "Vai para a janela da prova": ("ir", ("prova", False)), "Vai para a aba do YouTube": ("ir", ("youtube", True)),
+            "Clica no botão novo repositório": ("clicar", "novo repositorio"), "Digita bom dia, doutora.": ("digitar", "bom dia, doutora"),
+        }.items():  # fmt: skip
+            self.assertEqual(atalhos.entende(f), esperado, f)
+
+    def test_na_duvida_vai_para_a_ia(self):
+        for f in ("Procura o arquivo da prova", "Pesquisa aqui no site", "Digita oi e aperta enter", "Escreve um resumo", "Abre o Chrome e entra no YouTube",
+                  "Abre o arquivo da prova", "Copia o texto e manda pra Ana", "Cola o papel na parede", "Aperta delete", "Envia"):  # fmt: skip
+            self.assertIsNone(atalhos.entende(f), f)
+
+    def test_botao_so_se_houver_um_com_esse_nome(self):
+        tela = [Controle("Entrar", "botão", 10, 10, 60, 20), Controle("Entrar com Google", "botão", 10, 60, 60, 20), Controle("Salvar", "botão", 10, 100, 60, 20),
+                Controle("Salvar", "botão", 300, 100, 60, 20), Controle("Continuar (2)", "link", 10, 200, 60, 20), Controle("Sair", "botão", 0, 0, 9, 9, False)]  # fmt: skip
+        for dito, achado in {"entrar": "Entrar", "entrar com google": "Entrar com Google", "salvar": None, "continuar": "Continuar (2)", "sair": None, "voltar": None}.items():
+            c = janelas.botao(dito, tela)
+            self.assertEqual(c and c.nome, achado, dito)
+
+    def test_clique_perigoso_fica_com_quem_pergunta(self):
+        cliques = []
+        maos = lambda: NS(post=lambda e: cliques.append(e.kind))  # noqa: E731
+        with mock.patch.object(janelas, "olho", NS(controles=lambda: [Controle("Enviar", "botão", 10, 10, 60, 20)])), \
+             mock.patch.object(janelas, "WindowsBackend", maos), mock.patch.object(janelas, "coberto", lambda x, y: False):  # fmt: skip
+            self.assertEqual((janelas.clica("enviar"), cliques), ("", []))
+            self.assertEqual((janelas.clica("enviar", livre=True), cliques), ("Enviar", ["mouse_move", "mouse_down", "mouse_up"]))
+            with mock.patch.object(janelas, "coberto", lambda x, y: True):
+                self.assertEqual((janelas.clica("enviar", livre=True), len(cliques)), ("", 3), "o pop-up está em cima do botão")
+
+    def test_ia_nao_abre_pasta_de_outro_computador(self):
+        """Só olhar um endereço de rede já entrega dados de login do Windows."""
+        olhou = []
+        with mock.patch.object(janelas.os.path, "isdir", lambda p: olhou.append(p) or False), mock.patch.object(janelas, "vai", lambda n: ""), \
+             mock.patch.object(janelas, "abre_pasta", lambda n, a="": ""):  # fmt: skip
+            self.assertEqual(janelas.abre(r"\\servidor\pasta"), "")
+            self.assertEqual(olhou, [])
+            janelas.abre(r"C:\Users")
+            self.assertEqual(olhou, [r"C:\Users"])
+
+    def test_ditado_so_em_campo_de_texto_que_nao_seja_senha(self):
+        escrito = []
+        for onde, foi in ((alvo("Nome", "campo"), True), (alvo("Senha", "campo", senha=True), False), (alvo("Enviar"), False), (None, False),
+                          (alvo("PowerShell", "documento", "windowsterminal.exe"), False)):  # fmt: skip
+            with mock.patch.object(janelas, "olho", NS(foco=lambda: onde)), \
+                 mock.patch.object(janelas, "WindowsBackend", lambda: NS(post=lambda e: escrito.append(e.text))):  # fmt: skip
+                self.assertEqual(janelas.digita("bom dia"), foi, onde)
+        self.assertEqual(escrito, ["bom dia"])
+
+    def test_windows_que_recusa_a_primeira_consulta(self):
+        """Logo depois de a janela mudar, a primeira consulta às vezes dá erro:
+        "fecha a aba X" falhava, e um clique comum virava pergunta."""
+        o, vezes = Olho.__new__(Olho), []
+        o.fila = cf.ThreadPoolExecutor(1)
+
+        def instavel(resposta, erros):
+            vezes.clear()
+
+            def responde(*_):
+                vezes.append(1)
+                if len(vezes) <= erros:
+                    raise COMError(-2147220991, "Um evento não pôde chamar assinantes", (None,) * 5)
+                return resposta
+
+            return responde
+
+        o.uia, aba = mock.MagicMock(), [("el", "nome", 50019)]
+        for metodo, pede, certo, vazio in (("_controles", lambda: o.controles(1), "certo", []), ("_alvo", lambda: o._pergunta(None), "certo", None),
+                                           ("_lista", lambda: o.abas(1), aba, [])):  # fmt: skip
+            with mock.patch.object(o, metodo, instavel(certo, 1), create=True), mock.patch("builtins.print"):
+                self.assertEqual(pede(), certo if certo is not aba else [("el", "nome")], metodo)
+            with mock.patch.object(o, metodo, instavel("certo", 99), create=True), mock.patch("builtins.print"):
+                self.assertEqual((pede(), len(vezes)), (vazio, 3), metodo)
+        with mock.patch.object(o, "abas", lambda h: [("el", "YouTube")]), mock.patch.object(o, "_mostra", instavel(None, 99)):
+            self.assertTrue(o.aba(1, lambda n: n == "YouTube"), "ele reclama e troca do mesmo jeito: quem confere é o título")
+            self.assertFalse(o.aba(1, lambda n: n == "Gmail"))
+
+    def test_nome_da_janela(self):
+        for nome, titulo, programa, nota in (
+            ("chrome", "Prova - Google Chrome", "chrome.exe", 2), ("anki", "Residência - Anki", "anki.exe", 2), ("word", "Aula.docx - Word", "winword.exe", 2),
+            ("calculadora", "Calculadora", "applicationframehost.exe", 1), ("youtube", "Aula de ECG - YouTube - Google Chrome", "chrome.exe", 1),
+            ("porta", "Residência - Anki", "anki.exe", 0), ("", "Anki", "anki.exe", 0),
+        ):  # fmt: skip
+            self.assertEqual(janelas.combina(nome, titulo, programa), nota, (nome, titulo))
+
+    def test_memoria_da_sessao_esquece_sozinha_e_guarda_os_combinados(self):
+        c = rapido.conversa.__class__()
+        c.anota("Sempre que eu errar, explica em uma frase", "Combinado")
+        for n in range(20):
+            c.anota(f"pedido {n}", "feito")
+        self.assertIn("Sempre que eu errar", c.texto())
+        self.assertNotIn('"pedido 3"', c.texto())
+        c.ultima -= 3600
+        self.assertEqual((c.texto(), c.combinados()), ("", []))
+
+
 class SemIA(unittest.TestCase):
     """O caminho de cada fala: feita aqui, mandada à assinatura ou ignorada."""
 
@@ -131,7 +422,10 @@ class SemIA(unittest.TestCase):
                       diz=lambda t: self.disse.append(t) or True)  # fmt: skip
         self.voz.cobre = lambda inicio: self.voz.soou
         tela = NS(lado=lambda: self.lado, aperta=lambda b: self.apertou.append(b) or "")
-        for nome, valor in (("voz", self.voz), ("tela_anki", tela), ("real", True), ("cerebro", None), ("rodizio", None), ("chamada_ate", 0.0)):
+        self.feitas, self.deu = [], True  # o que faria no computador, e se daria certo
+        no_computador = lambda *a: self.feitas.append(a) or ("Feito" if self.deu else "")  # noqa: E731
+        for nome, valor in (("voz", self.voz), ("tela_anki", tela), ("real", True), ("cerebro", None), ("rodizio", None), ("chamada_ate", 0.0),
+                            ("no_computador", no_computador)):  # fmt: skip
             p = mock.patch.object(rapido, nome, valor)
             p.start()
             self.addCleanup(p.stop)
@@ -139,8 +433,12 @@ class SemIA(unittest.TestCase):
             p = mock.patch.object(anki, nome, valor)
             p.start()
             self.addCleanup(p.stop)
-        self.addCleanup(rapido.ligeiro.clear)
-        rapido.ligeiro.clear()
+        for limpa in (rapido.ligeiro.clear, rapido.livre.clear, rapido.fast.clear, rapido.conversa.esquece):
+            limpa()
+            self.addCleanup(limpa)
+        p = mock.patch.object(rapido.ouvido, "falado", 1.0)
+        p.start()
+        self.addCleanup(p.stop)
         self.avisos()
 
     avisos = lambda self: [rapido.avisos.get() for _ in range(rapido.avisos.qsize())]  # noqa: E731
@@ -181,13 +479,80 @@ class SemIA(unittest.TestCase):
         rapido.para_a_ia("Modo rápido")
         self.assertTrue(rapido.para_a_ia(solta))
         self.assertFalse(rapido.para_a_ia("Hum."), "uma palavra solta não é pedido")
+        with mock.patch.object(rapido.ouvido, "falado", 0.4):
+            self.assertFalse(rapido.para_a_ia("Do mundo."), 'um "hum" que o reconhecedor escreveu assim')
+            self.assertTrue(rapido.para_a_ia("Manda e-mail"), "pedido claro vale mesmo curto")
 
     def test_resposta_falada_em_voz_alta_no_anki_nao_vira_pedido(self):
         rapido.ligeiro.set()
         self.lado = "pergunta"
         self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
-        self.assertTrue(rapido.para_a_ia("Pesquisa o critério de Duke no Google"))
+        self.assertTrue(rapido.para_a_ia("Resume o critério de Duke pra mim"))
         self.assertTrue(rapido.para_a_ia("Freefall, aquele outro baralho"))
+
+    def test_combinado_faz_a_resposta_falada_valer_como_pedido(self):
+        """Como no BUA Dive: a pessoa explica a regra por voz e depois só responde."""
+        self.lado = "pergunta"
+        regra = "Quando eu responder, mostra a resposta e dá a nota"
+        rapido.muda_modo("total")
+        self.assertFalse(rapido.para_a_ia("Quando eu vejo um paciente com dor, penso em infarto"), "explicar em voz alta não é combinado")
+        self.assertTrue(rapido.para_a_ia(regra), "o combinado em si é um pedido")
+        rapido.conversa.anota("Abre o site que eu uso quando eu estudo", "Feito")
+        self.assertEqual(rapido.conversa.combinados(), [])
+        rapido.conversa.anota(regra, "Combinado")
+        rapido.muda_modo("cuidadoso")
+        self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"), "no modo cuidadoso, não")
+        rapido.muda_modo("total")
+        self.assertTrue(rapido.para_a_ia("Levotiroxina."))
+        self.assertFalse(rapido.para_a_ia("Mostrar resposta"), "o comando do Anki continua sendo na hora")
+        rapido.para_a_ia("Esquece tudo")
+        self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
+
+    def test_comando_simples_e_feito_sem_ia(self):
+        for texto in ("Nova aba", "Rola a página para baixo", "Abre o YouTube", "Pesquisa sepse no PubMed", "Clica em Entrar", "Fecha a janela"):
+            self.assertFalse(rapido.para_a_ia(texto), texto)
+        self.assertEqual([a for a, _ in self.feitas], ["tecla", "rolar", "site", "site", "clicar", "janela"])
+
+    def test_o_que_nao_deu_para_fazer_aqui_segue_para_a_ia(self):
+        self.deu = False
+        self.assertTrue(rapido.para_a_ia("Clica em Entrar"), "não achei o botão: a IA procura")
+        self.assertFalse(rapido.para_a_ia("Vai lá e me espera"), "conversa continua sendo conversa")
+        self.assertFalse(rapido.para_a_ia("Fecha a porta"))
+
+    def test_no_meio_da_tarefa_quem_mexe_na_janela_e_a_ia(self):
+        rapido.cerebro = NS(task="Abra o Chrome", killswitch=rapido.safety.KillSwitch())
+        self.assertTrue(rapido.para_a_ia("Rola a página para baixo"))
+        self.assertEqual(self.feitas, [])
+
+    def test_pedido_em_duas_partes_comeca_na_hora(self):
+        self.assertTrue(rapido.para_a_ia("Abre o YouTube e clica no primeiro vídeo"))
+        self.assertEqual(self.feitas, [("site", ("YouTube", "https://www.youtube.com/"))])
+        self.assertIn("already open", rapido.conversa.texto())
+        self.assertTrue(rapido.para_a_ia("Resume essa página e manda pra Ana"))
+        self.assertEqual(len(self.feitas), 1)
+        rapido.conversa.esquece()
+        with mock.patch.object(rapido, "real", False):
+            self.assertTrue(rapido.para_a_ia("Abre o YouTube e clica no primeiro vídeo"))
+        self.assertEqual(rapido.conversa.texto(), "", "no simulado nada abriu, e a IA não pode achar que sim")
+
+    def test_chamar_pelo_nome_vale_como_modo_rapido(self):
+        self.assertTrue(rapido.para_a_ia("Cola"), "uma palavra só, sem chamar: a IA decide")
+        self.assertFalse(rapido.para_a_ia("Freefall, cola"))
+        self.assertEqual(self.feitas, [("tecla", ("ctrl+v", "Colado"))])
+
+    def test_modos_e_fast_sao_independentes(self):
+        """Ligar um modo ligava o Fast do ChatGPT, que gasta mais do plano."""
+        for frase, modo in (("Modo rápido", "rápido"), ("Permissão total", "total"), ("Desliga a permissão total", "rápido"), ("Modo cuidadoso", "cuidadoso")):
+            self.assertFalse(rapido.para_a_ia(frase))
+            self.assertEqual((rapido.modo(), rapido.fast.is_set()), (modo, False), frase)
+        for f in ("Permissão total", "Permissão total", "Desliga a permissão total"):
+            rapido.para_a_ia(f)
+        self.assertEqual(rapido.modo(), "cuidadoso", "volta para o modo em que estava")
+        rapido.para_a_ia("Permissão total")
+        self.assertIn("enviar, apagar ou pagar", self.avisos()[-1][1], "diz o que fica exposto")
+        rapido.para_a_ia("Liga o Fast")
+        rapido.para_a_ia("Modo cuidadoso")
+        self.assertTrue(rapido.fast.is_set(), "só a pessoa liga e desliga")
 
     def test_para_interrompe_a_tarefa_e_nao_vira_pedido(self):
         rapido.cerebro = NS(task="Abra o Chrome", killswitch=rapido.safety.KillSwitch())
@@ -197,16 +562,17 @@ class SemIA(unittest.TestCase):
     def test_pedido_simples_no_fim_da_tarefa_e_feito_aqui(self):
         novas = ["abre a calculadora"]
         rapido.cerebro = NS(task="x", killswitch=rapido.safety.KillSwitch(), novas_falas=lambda: novas)
-        with mock.patch.object(atalhos.programas, "lista", {"calculadora": ("Calculadora", "calc")}), mock.patch.object(atalhos, "abre") as abre:
+        with mock.patch.object(atalhos.programas, "lista", {"calculadora": ("Calculadora", "calc")}):
             self.assertEqual(rapido.sobra(), "")
-            abre.assert_called_once_with(("Calculadora", "calc"))
+            self.assertEqual(self.feitas, [("abrir", ("Calculadora", "calc"))])
             novas[:] = ["agora manda isso pra Ana"]
             self.assertEqual(rapido.sobra(), "agora manda isso pra Ana")
 
     def test_a_propria_leitura_nao_vira_pedido(self):
         self.lado, self.voz.falando, self.voz.soou = "pergunta", True, True
         self.assertFalse(rapido.para_a_ia("Abra a calculadora e pesquise a dose de adrenalina"))
-        self.assertEqual(rapido.frases_agora(), {})
+        self.assertFalse(rapido.para_a_ia("Nova aba"))
+        self.assertEqual(self.feitas, [], "pode ser o próprio computador lendo")
         self.assertFalse(rapido.para_a_ia("Para."))
         self.assertEqual(self.disse, ["parou"])
         self.assertFalse(rapido.para_a_ia("Mostrar resposta"))
@@ -385,7 +751,7 @@ class Popup(unittest.TestCase):
                     agente=None, aquece=lambda: None, esfria=nada)  # fmt: skip
         return NS(**{**base, **k})
 
-    def pergunta(self, durante=None, **k):
+    def pergunta(self, durante=None, junto=lambda *a: None, **k):
         rapido.cerebro = self.cerebro("Mande mensagem", pergunta='clicar em "Enviar"', **k)
 
         async def roda():
@@ -395,7 +761,7 @@ class Popup(unittest.TestCase):
                 durante()
             return await t
 
-        with mock.patch.object(rapido.winsound, "Beep"), mock.patch.object(rapido, "ESPERA_AUTORIZACAO_S", 0.3):
+        with mock.patch.object(rapido.winsound, "Beep", junto), mock.patch.object(rapido, "ESPERA_AUTORIZACAO_S", 0.3):
             return asyncio.run(roda())
 
     def test_tecla_autoriza_e_silencio_recusa(self):
@@ -409,18 +775,63 @@ class Popup(unittest.TestCase):
         self.assertTrue(self.pergunta(liberado="cmd"))
         self.assertFalse(self.pergunta(liberado="outro comando"))
 
-    def test_agente_nao_autoriza_a_si_mesmo(self):
-        t = rapido.Toque(CTRL, rapido.tecla_tocada)
-        self.assertFalse(self.pergunta(lambda: (t.evento(True, CTRL, 0x10, 0), t.evento(False, CTRL, 0x10, 0.1))))
+    def test_toque_junto_com_a_pergunta_nao_autoriza(self):
+        """Ninguém leu a pergunta ainda: era um Ctrl de outra coisa."""
+        self.assertFalse(self.pergunta(junto=lambda *a: rapido.tecla_tocada()))
+
+    def toques(self, *eventos, flags=0, marca=0):
+        """Quantos toques o vigia conta, com um Windows falso no lugar do
+        teclado e do mouse. Evento: (instante, tecla, desce) ou (instante, mensagem do mouse)."""
+        ganchos, n, agora = {}, [], [0.0]
+
+        def instala(tipo, proc, *_):
+            ganchos[tipo] = proc
+            return tipo
+
+        def mensagens(*_):
+            for agora[0], qual, *desce in eventos:
+                if desce:
+                    info = rapido.win.KBDLLHOOKSTRUCT(qual, 0, flags, 0, 0)
+                    ganchos[rapido.win.WH_KEYBOARD_LL](0, 0x100 if desce[0] else 0x101, ctypes.addressof(info))
+                elif rapido.win.WH_MOUSE_LL in ganchos:
+                    info = rapido.win.MSLLHOOKSTRUCT(dwExtraInfo=marca)
+                    ganchos[rapido.win.WH_MOUSE_LL](0, qual, ctypes.addressof(info))
+            return 0
+
+        user32 = NS(SetWindowsHookExW=instala, UnhookWindowsHookEx=ganchos.pop, CallNextHookEx=lambda *a: 0, GetMessageW=mensagens)
+        with mock.patch.object(rapido.win, "_api", lambda: (user32, NS(GetModuleHandleW=lambda _: 0))), \
+             mock.patch.object(rapido, "tecla_tocada", lambda: n.append(1)), mock.patch.object(rapido.time, "monotonic", lambda: agora[0]):  # fmt: skip
+            rapido.vigia_tecla(rapido.TECLAS[rapido.nome_tecla()])
+        self.assertEqual(list(ganchos), [rapido.win.WH_KEYBOARD_LL], "fora do toque, o mouse não é vigiado: atrasaria o ponteiro")
+        return len(n)
+
+    def test_o_ctrl_do_notebook_serve(self):
+        """O pop-up pedia o Ctrl direito, e o teclado da pessoa só tem o esquerdo."""
+        self.assertEqual(rapido.nome_tecla(), "Ctrl")
+        self.assertEqual(self.toques((0, CTRL, True), (0.1, CTRL, False)), 1)
+        self.assertEqual(self.toques((0, CTRL_DIREITO, True), (0.1, CTRL_DIREITO, False)), 1, "um teclado com os dois também serve")
 
     def test_so_toque_curto_e_sozinho_conta(self):
-        n = []
-        t = rapido.Toque(CTRL, lambda: n.append(1))
-        t.evento(True, CTRL, 0, 0), t.evento(True, CTRL, 0, 0.3), t.evento(False, CTRL, 0, 0.4)
-        self.assertEqual(len(n), 1)
-        t.evento(True, CTRL, 0, 1), t.evento(True, 0x43, 0, 1.1), t.evento(False, 0x43, 0, 1.2), t.evento(False, CTRL, 0, 1.3)
-        t.evento(True, CTRL, 0, 2), t.evento(False, CTRL, 0, 4)
-        self.assertEqual(len(n), 1)
+        desce, sobe = (0, CTRL, True), (0.3, CTRL, False)
+        self.assertEqual(self.toques(desce, (0.2, CTRL, True), sobe), 1, "a tecla presa se repete")
+        self.assertEqual(self.toques(desce, (0.1, LETRA_C, True), (0.2, LETRA_C, False), sobe), 0, "Ctrl+C")
+        self.assertEqual(self.toques(desce, (0, ALT_GR, True), sobe, (0.3, ALT_GR, False)), 0, "o Alt Gr manda um Ctrl junto")
+        self.assertEqual(self.toques(desce, (0.9, CTRL, False)), 0, "segurou e desistiu do atalho")
+
+    def test_ctrl_com_o_mouse_nao_e_toque(self):
+        """Ctrl+clique abre aba nova e marca vários; Ctrl+rodinha é zoom."""
+        desce, repete, sobe = (0, CTRL, True), (0.2, CTRL, True), (0.3, CTRL, False)
+        for mouse in (CLICA, RODA, SOLTA):
+            self.assertEqual(self.toques(desce, (0.1, mouse), repete, sobe), 0, hex(mouse))
+        self.assertEqual(self.toques(desce, (0.1, MOVE), sobe), 1, "encostar no touchpad não atrapalha")
+        self.assertEqual(self.toques(desce, (0.1, CLICA), sobe, marca=rapido.win.OUR_TAG), 1, "clique da própria IA: a pessoa quer pausar")
+
+    def test_depois_de_um_toque_que_o_windows_escondeu(self):
+        """Em Ctrl+Alt+Del e nas telas de administrador, o Windows não avisa que a tecla subiu."""
+        self.assertEqual(self.toques((0, CTRL, True), (0.1, DELETE, True), (9, CTRL, True), (9.1, CTRL, False)), 1)
+
+    def test_agente_nao_autoriza_a_si_mesmo(self):
+        self.assertEqual(self.toques((0, CTRL, True), (0.1, CTRL, False), flags=0x10), 0)
 
     def ouve(self, durante, ligou=None):
         async def nunca(*a):
@@ -463,7 +874,7 @@ class Popup(unittest.TestCase):
             return 1 if erro else 0
 
         with mock.patch.multiple(rapido.motores, prepara=lambda m: None, le_ordem=lambda: list(ordem), comando_chatgpt=lambda: []), \
-             mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.ouvido, "transcreve"), \
+             mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.ouvido, "carrega"), \
              mock.patch.object(rapido.trocou, "wait"), self.assertRaises(KeyboardInterrupt):  # fmt: skip
             rapido.ciclo(True, registro)
         return vistos

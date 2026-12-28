@@ -1,11 +1,11 @@
-"""O ouvido fino com o reconhecedor de verdade e vozes sintéticas: python teste_voz.py
+"""O reconhecedor de verdade com vozes sintéticas: python teste_voz.py
 
 Cada gravação de teste_audio se chama "ação - o que foi dito (voz).wav". Leva
-uns 10 s, porque abre o modelo de voz."""
-import contextlib
-import io
+poucos segundos, porque abre o modelo de voz."""
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import atalhos
 import ouvido
@@ -15,21 +15,48 @@ AUDIOS = sorted((Path(__file__).parent / "teste_audio").glob("*.wav"))
 
 
 class Ouvido(unittest.TestCase):
-    def ouve(self, arquivo, lado):
-        """A ação do Anki entendida, no modo cuidadoso ("" se nenhuma)."""
-        ouvido.frases = lambda: atalhos.frases_do_anki(lado)
-        livre = lambda t: atalhos.entende(t, lado, True)  # noqa: E731
-        with contextlib.redirect_stdout(io.StringIO()):
-            texto = ouvido.transcreve("parakeet:v3", read_wav(str(arquivo))[0], 16000, "pt-BR", livre)
-        return (atalhos.entende(texto, lado, True) or ("", ""))[1], texto
-
     def test_comando_vira_acao_e_ruido_nao(self):
         self.assertGreater(len(AUDIOS), 10)
         for arquivo in AUDIOS:
             acao = arquivo.name.split(" - ")[0]
+            lado = "pergunta" if acao == "mostrar" else "resposta"
             with self.subTest(arquivo.name):
-                entendida, texto = self.ouve(arquivo, "pergunta" if acao == "mostrar" else "resposta")
-                self.assertEqual(entendida, "" if acao == "nada" else acao, texto)
+                texto = ouvido.transcreve(*read_wav(str(arquivo)))
+                entendida = atalhos.entende(texto, lado, True) or ("", "")
+                self.assertEqual(entendida[1] if entendida[0] == "anki" else "", "" if acao == "nada" else acao, texto)
+        self.assertIsInstance(ouvido._motor, ouvido.Cohere, "usou a reserva")
+
+    def test_silencio_e_som_curto_demais(self):
+        self.assertEqual(ouvido.transcreve(b"\0\0" * 500), "")
+        self.assertEqual(ouvido.transcreve(b""), "")
+
+    def test_arruma_o_texto(self):
+        for ouvi, fica in {
+            '"Abre o git hub."': "Abre o GitHub.", "Open cloud code": "Open Claude Code", "ご視聴ありがとう": "", "Да.": "", "Abre o Ankey": "Abre o Anki",
+            "Dose de 2 µg/kg, 1ª opção": "Dose de 2 µg/kg, 1ª opção", "Abre o Google Cromo": "Abre o Google Chrome",
+        }.items():  # fmt: skip
+            self.assertEqual(ouvido.arruma(ouvi), fica)
+
+    def test_so_traz_o_arquivo_certo(self):
+        """Um arquivo trocado na pasta do BUA Dive não vem para cá."""
+        with tempfile.TemporaryDirectory() as d:
+            origem, pasta = Path(d, "a"), Path(d, "b")
+            origem.mkdir()
+            (origem / "x.dll").write_bytes(b"oi")
+            certo = "d0966a78bb3a5b9b09fd80bd5a0ed40a3d10a51c8bbd1d9a7d3ed8a1b0f3a1c7"
+            with self.assertRaises(OSError):
+                ouvido.traz(origem, pasta, {"x.dll": certo})
+            self.assertFalse((pasta / "x.dll").exists())
+            import hashlib
+
+            ouvido.traz(origem, pasta, {"x.dll": hashlib.sha256(b"oi").hexdigest()})
+            self.assertEqual((pasta / "x.dll").read_bytes(), b"oi")
+
+    def test_sem_o_motor_novo_usa_o_do_freefall(self):
+        with mock.patch.object(ouvido, "_motor", None), mock.patch.object(ouvido, "Cohere", side_effect=OSError("faltou")), \
+             mock.patch.object(ouvido, "Reserva", lambda: "reserva"), mock.patch("builtins.print"):  # fmt: skip
+            ouvido.carrega()
+            self.assertEqual(ouvido._motor, "reserva")
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
 """Pop-up do Freefall: abre já ouvindo e executa os pedidos falados.
 
-Tecla única (padrão: Ctrl direito): pausa e retoma; quando há uma pergunta
+Tecla única (um toque no Ctrl, sozinho): pausa e retoma; quando há uma pergunta
 de risco na tela, autoriza; quando o computador está lendo, cala. Pedidos
-simples são feitos aqui mesmo (atalhos.py e anki.py); os outros, pelas
-assinaturas da pessoa (motores.py). Não altera o código original do Freefall:
-só troca partes dele na memória.
+simples são feitos aqui mesmo (atalhos.py, anki.py e janelas.py); os outros,
+pelas assinaturas da pessoa (motores.py). Não altera o código original do
+Freefall: só troca partes dele na memória.
 """
 import asyncio
 import ctypes
@@ -32,21 +32,26 @@ from freefall.config import split_spec
 
 import anki
 import atalhos
+import comandos
+import janelas
 import juizo
 import leitor
 import motores
 import ouvido
 import uso
-from agentes import ligeiro
+from agentes import fast, ligeiro, livre
+from conversa import conversa, e_combinado
 
 AQUI = Path(__file__).resolve().parent
-VOZ = "parakeet:v3"
 AJUSTES = AQUI / "ajustes.json"
 ESPERA_AUTORIZACAO_S = 20
 OCIOSA_S = 300  # o Edge da leitura ocupa memória: fecha se ficar sem uso
 CHAMADA_S = 8  # depois de "Freefall" sozinho, o que vier é pedido
-TOQUE_MAX_S = 0.7
-TECLAS = {"ctrl direito": 0xA3, "insert": 0x2D, "pause": 0x13, "scroll lock": 0x91, "menu": 0x5D}
+FALA_MINIMA_S = 0.5  # fala solta mais curta que isso costuma ser "hum" ou barulho
+TOQUE_MAX_S = 0.5
+REPETE_S = 1.2  # tecla presa: o Windows repete o aviso de "desceu" antes disso
+# "Ctrl" é qualquer um dos dois: o notebook da pessoa só tem o esquerdo.
+TECLAS = {"Ctrl": (0xA2, 0xA3), "Ctrl direito": (0xA3,), "Insert": (0x2D,), "Pause": (0x13,), "Scroll Lock": (0x91,), "Menu": (0x5D,)}
 INJETADA = 0x10  # LLKHF_INJECTED: tecla criada por programa, não pela pessoa
 
 cerebro = None  # Brain do pedido atual
@@ -62,8 +67,8 @@ avisos: queue.Queue = queue.Queue()  # (estado, texto) para o pop-up
 
 def nome_tecla() -> str:
     arq = AQUI / "tecla.txt"
-    nome = arq.read_text("utf-8-sig").strip().lower() if arq.exists() else ""
-    return nome if nome in TECLAS else "ctrl direito"
+    escrita = arq.read_text("utf-8-sig").strip().lower() if arq.exists() else ""
+    return next((nome for nome in TECLAS if nome.lower() == escrita), "Ctrl")
 
 
 # ------------------------------------------------------------------ travas
@@ -80,17 +85,17 @@ def em_portugues(comando: str) -> str:
 async def confirma(cmd, verdict) -> bool:
     if cerebro.liberado is cmd and motores.generico(verdict):
         return True  # o Windows disse onde a ação cai, e não há risco
-    autorizado.clear()  # toques de antes da pergunta não valem
     perguntando.set()
     avisos.put(("pergunta", cerebro.pergunta or em_portugues(safety.gate.describe_command(cmd))))
     try:
         await asyncio.to_thread(winsound.Beep, 600, 250)
+        autorizado.clear()  # um Ctrl de antes ou junto com o aviso era de outra coisa
         fim = time.monotonic() + ESPERA_AUTORIZACAO_S
         while time.monotonic() < fim and not cerebro.killswitch.stopped:
             if autorizado.is_set():
                 return True
             await asyncio.sleep(0.03)
-        avisos.put(("fala", f"Não fiz: faltou autorizar com {nome_tecla()}"))
+        avisos.put(("fala", f"Não fiz: faltou autorizar com um toque no {nome_tecla()}"))
         return False
     finally:
         perguntando.clear()
@@ -120,37 +125,53 @@ def alterna_pausa() -> None:
 
 
 class Toque:
-    """Um toque curto e sozinho na tecla. Ctrl+C e afins não contam."""
+    """Um toque curto e sozinho na tecla. Ctrl+C, Ctrl+clique e afins não contam."""
 
-    def __init__(self, vk: int, ao_tocar):
-        self.vk, self.ao_tocar, self.desde = vk, ao_tocar, None
+    def __init__(self, vks: tuple, ao_tocar):
+        self.vks, self.ao_tocar = vks, ao_tocar
+        self.desde = None  # quando a tecla desceu, enquanto ainda pode ser um toque
+        self.vista = None  # o último aviso de "desceu"
 
     def evento(self, desce: bool, vk: int, flags: int, agora: float) -> None:
         if flags & INJETADA:
             return  # o agente nunca autoriza a si mesmo
-        if vk != self.vk:
+        if vk not in self.vks:
             self.desde = None
         elif desce:
-            if self.desde is None:
+            if self.vista is None or agora - self.vista > REPETE_S:
                 self.desde = agora
+            self.vista = agora
         else:
             if self.desde is not None and agora - self.desde <= TOQUE_MAX_S:
                 self.ao_tocar()
-            self.desde = None
+            self.desde = self.vista = None
 
 
-def vigia_tecla(vk: int) -> None:
+def vigia_tecla(vks: tuple) -> None:
     user32, kernel32 = win._api()
-    toque = Toque(vk, tecla_tocada)
+    toque, modulo, mouse = Toque(vks, tecla_tocada), kernel32.GetModuleHandleW(None), None
 
-    def proc(n, wparam, lparam):
+    def no_mouse(n, wparam, lparam):
+        # Clique ou rodinha com a tecla apertada é Ctrl+clique ou zoom. Os da própria IA não contam.
+        if n >= 0 and int(wparam) != win.WM_MOUSEMOVE and win.MSLLHOOKSTRUCT.from_address(int(lparam)).dwExtraInfo != win.OUR_TAG:
+            toque.desde = None
+        return user32.CallNextHookEx(None, n, wparam, lparam)
+
+    def no_teclado(n, wparam, lparam):
+        nonlocal mouse
         if n >= 0:
             i = win.KBDLLHOOKSTRUCT.from_address(int(lparam))
             toque.evento(int(wparam) in (win.WM_KEYDOWN, win.WM_SYSKEYDOWN), int(i.vkCode), int(i.flags), time.monotonic())
+            # O mouse só é vigiado durante o toque: o tempo todo, atrasaria o ponteiro.
+            if toque.desde is not None and not mouse:
+                mouse = user32.SetWindowsHookExW(win.WH_MOUSE_LL, gancho_do_mouse, modulo, 0)
+            elif toque.desde is None and mouse:
+                user32.UnhookWindowsHookEx(mouse)
+                mouse = None
         return user32.CallNextHookEx(None, n, wparam, lparam)
 
-    gancho = win.HOOKPROC(proc)
-    if not user32.SetWindowsHookExW(win.WH_KEYBOARD_LL, gancho, kernel32.GetModuleHandleW(None), 0):
+    gancho, gancho_do_mouse = win.HOOKPROC(no_teclado), win.HOOKPROC(no_mouse)
+    if not user32.SetWindowsHookExW(win.WH_KEYBOARD_LL, gancho, modulo, 0):
         avisos.put(("erro", "a tecla não funcionou; use os botões"))
         return
     msg = wintypes.MSG()
@@ -163,20 +184,16 @@ tela_anki = anki.Anki()
 voz = leitor.Voz(lambda texto: avisos.put(("fala", texto)))
 lendo = threading.Event()  # ler cada cartão que aparecer
 mexeu = threading.Event()  # o cartão deve ter mudado: olhar já
+# Agem na janela em uso: no meio de uma tarefa, quem decide a hora é a IA.
+DO_COMPUTADOR = {"abrir", "tecla", "rolar", "site", "pasta", "janela", "ir", "clicar", "digitar"}
+JANELA = {"minimizar": "Minimizei", "maximizar": "Maximizei", "restaurar": "Restaurei", "fechar": "Fechei", "fechar isto": "Fechei",
+          "fechar a aba": "Fechei a aba"}  # fmt: skip
 FEITO = {"mostrar": "resposta na tela", "desfazer": "desfeito", "errei": "De novo", "difícil": "Difícil", "bom": "Bom", "fácil": "Fácil"}
 
 
 def situacao() -> tuple[str, bool]:
     """O que o Anki mostra ("pergunta", "resposta" ou "") e se está na frente."""
     return (tela_anki.lado(), anki.na_frente()) if anki.janela() else ("", False)
-
-
-def frases_agora() -> dict[str, str]:
-    """Os comandos do Anki possíveis neste momento, para o ouvido fino."""
-    if not anki.na_frente() or voz.cobre(time.monotonic() - ouvido.duracao - 1):
-        return {}  # sem Anki na frente, ou o microfone pode ter ouvido a leitura
-    lado = tela_anki.lado()
-    return atalhos.frases_do_anki(lado) if lado else {}
 
 
 def para_a_ia(texto: str) -> bool:
@@ -192,30 +209,49 @@ def para_a_ia(texto: str) -> bool:
         voz.para()
         return False
     lado, frente = situacao()
-    acao = atalhos.entende(texto, lado, frente, ligeiro.is_set())
-    if acao and not (fazendo and acao[0] == "abrir"):
+    acao = atalhos.entende(texto, lado, frente, ligeiro.is_set() or bool(chamado) or agora < chamada_ate)
+    ouvi_a_leitura = voz.cobre(agora - ouvido.duracao - 1)
+    if acao and not (acao[0] in DO_COMPUTADOR and (fazendo or ouvi_a_leitura)) and faz(*acao):
         chamada_ate = 0.0
-        faz(*acao)
         return False
-    if voz.cobre(agora - ouvido.duracao - 1):
+    if ouvi_a_leitura:
         return False  # pode ser o próprio computador lendo
     if chamado and not re.search(r"\w", resto):
         chamada_ate = agora + CHAMADA_S
         avisos.put(("fala", "Pode falar."))
         return False
-    # Quem estuda no Anki fala a resposta em voz alta: ali, nem o modo rápido
-    # trata qualquer fala como pedido.
-    solta = ligeiro.is_set() and len(texto.split()) > 1 and not (lado and frente)
+    if lado and frente:
+        # Quem estuda fala a resposta em voz alta. Só é pedido se a pessoa
+        # combinou algo com a IA ("quando eu responder, dê a nota").
+        solta = ligeiro.is_set() and (bool(conversa.combinados()) or e_combinado(texto))
+    else:
+        solta = ligeiro.is_set() and len(texto.split()) > 1 and ouvido.falado >= FALA_MINIMA_S
     if chamado or agora < chamada_ate or solta or juizo.e_pedido(texto):
         chamada_ate = 0.0
+        if not fazendo:
+            adianta(texto)
         return True
     avisos.put(("ignorado", texto))
     return False
 
 
-def faz(acao: str, alvo) -> None:
+def adianta(texto: str) -> None:
+    """ "Abre o YouTube e clica no primeiro vídeo": abre já, e a IA continua."""
+    inicio = comandos.comeco(atalhos.crua(texto))
+    acao = atalhos.entende(inicio) if inicio else None
+    if real and acao and acao[0] in ("abrir", "site", "pasta") and faz(*acao):
+        conversa.anota(inicio, "done: it is already open, go on from there")
+
+
+def faz(acao: str, alvo) -> bool:
+    """Faz aqui mesmo. False se não deu: aí o pedido segue o caminho normal."""
     if acao == "modo":
-        muda_modo(alvo == "rápido")
+        muda_modo(alvo)
+    elif acao == "fast":
+        liga_fast(alvo)
+    elif acao == "esquecer":
+        conversa.esquece()
+        avisos.put(("fala", "Esqueci os pedidos e combinados desta sessão"))
     elif acao == "empresa":
         usa_empresa(alvo)
     elif acao == "modelo":
@@ -225,15 +261,51 @@ def faz(acao: str, alvo) -> None:
     elif acao == "ler":
         le(alvo)
     elif not real:
-        avisos.put(("fala", f"Simulado, não fiz: {acao} {alvo[0] if acao == 'abrir' else alvo}"))
+        avisos.put(("fala", f"Simulado, não fiz: {acao} {alvo[0] if isinstance(alvo, tuple) else alvo}"))
     elif acao == "anki":
         no_anki(alvo)
-    elif acao == "abrir":
-        atalhos.abre(alvo)
-        avisos.put(("fala", f"Abrindo {alvo[0]}"))
     elif acao == "som":
         atalhos.som(alvo)
         avisos.put(("fala", {"mais": "Volume +10%", "menos": "Volume -10%"}.get(alvo, "Feito")))
+    else:
+        inicio = time.monotonic()
+        aviso = no_computador(acao, alvo)
+        print(f"sem IA, {acao}: {1000 * (time.monotonic() - inicio):.0f} ms, {'feito' if aviso else 'não deu'}")
+        if aviso:
+            avisos.put(("fala", aviso))
+        return bool(aviso)
+    return True
+
+
+def no_computador(acao: str, alvo) -> str:
+    """Age na janela em uso. Devolve o que mostrar no pop-up, ou "" se não deu."""
+    if acao == "tecla":
+        janelas.aperta(alvo[0])
+        return alvo[1]
+    if acao == "rolar":
+        janelas.rola(*alvo)
+        return "Rolei para baixo" if alvo[0] > 0 else "Rolei para cima"
+    if acao == "abrir":
+        return f"Abrindo {janelas.abre_programa(alvo)}"
+    if acao == "site":
+        janelas.abre_site(alvo[1])
+        return f"Abrindo {alvo[0]}"
+    if acao == "pasta":
+        nome = janelas.abre_pasta(*alvo)
+        return nome and f"Abrindo a pasta {nome}"
+    if acao == "janela":
+        verbo, nome = alvo
+        return "" if janelas.janela(verbo, nome) else f"{JANELA[verbo]} {nome or 'o que estava em uso'}"
+    if acao == "ir":
+        nome, so_aba = alvo
+        chegou = janelas.vai(nome, so_aba)
+        if not chegou and (outro := atalhos.entende(f"abre {nome}")) and outro[0] in ("abrir", "site"):
+            return no_computador(*outro)  # não estava aberto
+        return chegou and f"Fui para {chegou}"
+    if acao == "clicar":
+        nome = janelas.clica(alvo, livre.is_set())
+        return nome and f'Cliquei em "{nome}"'
+    return "Escrevi" if janelas.digita(alvo) else ""
 
 
 def no_anki(o_que: str) -> None:
@@ -340,11 +412,38 @@ def le_ajustes() -> None:
         lendo.set()
 
 
-def muda_modo(rapido: bool) -> None:
-    (ligeiro.set if rapido else ligeiro.clear)()
-    avisos.put(("fala", "Modo rápido: tudo o que você falar é pedido" if rapido else "Modo cuidadoso: só faço o que parecer pedido"))
+MODOS = {
+    "cuidadoso": "Modo cuidadoso: só faço o que parecer pedido",
+    "rápido": "Modo rápido: tudo o que você falar é pedido. Enviar, apagar e pagar ainda perguntam",
+    "total": "Permissão total: não pergunto nada, nem para enviar, apagar ou pagar. Vale para qualquer voz que o microfone "
+             "ouvir, e um texto na tela pode enganar a IA. Desligue o 🔓 quando terminar",
+}  # fmt: skip
+
+
+def modo() -> str:
+    return "total" if livre.is_set() else "rápido" if ligeiro.is_set() else "cuidadoso"
+
+
+antes_do_total = "rápido"  # para onde volta quem desliga a permissão total
+
+
+def muda_modo(novo: str) -> None:
+    global antes_do_total
+    if novo == "anterior":
+        novo = antes_do_total if modo() == "total" else modo()
+    if novo == "total" and modo() != "total":
+        antes_do_total = modo()
+    (livre.set if novo == "total" else livre.clear)()
+    (ligeiro.clear if novo == "cuidadoso" else ligeiro.set)()
+    avisos.put(("fala", MODOS[novo]))
     if rodizio is not None and not rodizio.atual.startswith("chatgpt:"):
         trocou.set()  # reabre o Claude ou o Antigravity já com as novas instruções
+
+
+def liga_fast(sim: bool) -> None:
+    """A fila "Fast" do ChatGPT. Nunca liga sozinha: nem em outro modo, nem ao abrir."""
+    (fast.set if sim else fast.clear)()
+    avisos.put(("fala", "Fast do ChatGPT ligado: responde antes e gasta mais do plano" if sim else "Fast do ChatGPT desligado"))
 
 
 # --------------------------------------------------------------------- voz
@@ -360,9 +459,8 @@ async def dirigida(self, texto: str, partial: bool = False):
 
 
 async def transcreve(self, pcm: bytes, rate: int) -> str:
-    """No lugar da transcrição do Freefall: a mesma, mais o ouvido fino."""
-    resolve = lambda t: atalhos.entende(t, "resposta", True, True) or atalhos.entende(t, "pergunta", True, True)  # noqa: E731
-    return await asyncio.to_thread(ouvido.transcreve, self.name, pcm, rate, self.language_hint, resolve)
+    """No lugar da transcrição do Freefall."""
+    return await asyncio.to_thread(ouvido.transcreve, pcm, rate)
 
 
 async def voz_continua(args, cfg, decider, brain, out):
@@ -405,7 +503,6 @@ def instala() -> None:
     cli._voice_start = voz_continua
     VoicePipeline._addressed = dirigida
     local_speech.LocalTranscription.transcribe = transcreve
-    ouvido.frases = frases_agora
 
 
 # -------------------------------------------------------------- assinaturas
@@ -486,7 +583,7 @@ def porque(erro: str) -> str:
 
 def argumentos(motor: str, real: bool) -> list[str]:
     return [
-        "run", "--voice", "--stt", VOZ, "--stt-language", "pt-BR",
+        "run", "--voice", "--stt", ouvido.RESERVA, "--stt-language", "pt-BR",
         "--provider", motor, "--decider", "local", "--quiet",
         *(["--live", "--yes-live"] if real else ["--dry-run"]),
     ]  # fmt: skip
@@ -499,8 +596,7 @@ def sobra() -> str:
     if cerebro is None or cerebro.killswitch.stopped:
         return ""
     texto = " ".join(cerebro.novas_falas())
-    if texto and (acao := atalhos.entende(texto, *situacao(), ligeiro.is_set())):
-        faz(*acao)
+    if texto and (acao := atalhos.entende(texto, *situacao(), ligeiro.is_set())) and faz(*acao):
         return ""
     return texto
 
@@ -545,7 +641,7 @@ def ciclo(real: bool, registro: Registro) -> None:
     avisos.put(("motor", nome_do_motor(rodizio.atual)))
     if rodizio.atual.startswith("chatgpt:"):  # adianta enquanto a voz carrega
         threading.Thread(target=lambda: tenta(motores.comando_chatgpt), daemon=True).start()
-    ouvido.transcreve(VOZ, None)
+    ouvido.carrega()
     if pausado.is_set():
         avisos.put(("pausado", ""))
     while True:
@@ -589,7 +685,10 @@ def tenta(acao):
 
 
 # ------------------------------------------------------------------ pop-up
-FUNDO, TEXTO, FRACO, AZUL, RAIO = "#1b1d23", "#f3f4f6", "#9ca3af", "#93c5fd", "#facc15"
+FUNDO, TEXTO, FRACO, AZUL, RAIO, PERIGO = "#1b1d23", "#f3f4f6", "#9ca3af", "#93c5fd", "#facc15", "#f87171"
+COR_DO_MODO = {"cuidadoso": TEXTO, "rápido": RAIO, "total": PERIGO}
+DICAS = ("Abra a calculadora", "Abre o YouTube", "Nova aba", "Rola a página para baixo", "Pesquisa sepse no PubMed", "Vai para o Anki",
+         "Clica em Entrar", "Minimiza a janela", "Abre a pasta Downloads")  # fmt: skip
 VISUAL = {
     "carregando": ("#9ca3af", "Carregando..."),
     "ouvindo": ("#22c55e", "Ouvindo"),
@@ -607,38 +706,40 @@ RESULTADO = {
 
 
 class Popup:
-    L, A, P = 520, 64, 158  # largura, altura da barra e do painel
+    L, A, P = 580, 64, 190  # largura, altura da barra e do painel
+    LINHAS = 4  # um recado comprido faz a barra crescer até aqui
 
     def __init__(self, real: bool):
         self.tecla = nome_tecla()
         self.estado, self.recado, self.recado_fim, self.recado_ate = "carregando", "", "", 0.0
-        self.aberto, self.usos = False, {}
+        self.aberto, self.usos, self.nome, self.tamanho = False, {}, "", (self.A, False)
         self.raiz = r = tk.Tk()
         r.title("Freefall")
         r.overrideredirect(True)
         r.attributes("-topmost", True)
-        r.configure(bg=FUNDO)
+        r.configure(bg=FUNDO, highlightbackground=PERIGO, highlightcolor=PERIGO)
         x = (r.winfo_screenwidth() - self.L) // 2
         r.geometry(f"{self.L}x{self.A}+{x}+{r.winfo_screenheight() - self.A - 70}")
         self.painel = tk.Frame(r, bg=FUNDO, width=self.L, height=self.P)
         self.barra = b = tk.Frame(r, bg=FUNDO, width=self.L, height=self.A)
-        b.place(x=0, y=0)
+        b.place(x=0, rely=1.0, anchor="sw", relwidth=1.0, height=self.A)  # presa à base da janela
         self.ponto = tk.Label(b, text="●", bg=FUNDO, font=("Segoe UI", 16))
         self.ponto.place(x=12, y=14)
         self.titulo = tk.Label(b, bg=FUNDO, fg=TEXTO, font=("Segoe UI Semibold", 11), anchor="w")
-        self.titulo.place(x=42, y=8, width=190)
-        self.linha = tk.Label(b, bg=FUNDO, fg=FRACO, font=("Segoe UI", 9), anchor="w")
-        self.linha.place(x=42, y=34, width=465)
+        self.titulo.place(x=42, y=8, width=196)
+        self.linha = tk.Label(b, bg=FUNDO, fg=FRACO, font=("Segoe UI", 9), anchor="w", justify="left")
+        self.linha.place(x=42, y=34, width=self.L - 52)
         self.fonte = tkfont.Font(root=r, font=self.linha["font"])
         # A assinatura em uso (é ela que recebe a tela). Um clique abre o painel.
         self.motor = tk.Label(b, bg=FUNDO, fg=AZUL, font=("Segoe UI", 9), anchor="e", cursor="hand2")
-        self.motor.place(x=196, y=9, width=150)
+        self.motor.place(x=238, y=9, width=146)
         self.motor.bind("<Button-1>", lambda e: self.abre_painel())
         tk.Label(b, text="REAL" if real else "SIMULADO", bg=FUNDO, fg="#f87171" if real else "#4ade80",
-                 font=("Segoe UI Semibold", 8)).place(x=352, y=11)  # fmt: skip
-        self.raio = self.botao(414, "⚡", lambda: muda_modo(not ligeiro.is_set()))
-        self.botao(450, "⏯", alterna_pausa)
-        self.botao(484, "✕", self.sair)
+                 font=("Segoe UI Semibold", 8)).place(x=388, y=11)  # fmt: skip
+        self.raio = self.botao(446, "⚡", lambda: muda_modo("cuidadoso" if modo() == "rápido" else "rápido"))
+        self.cadeado = self.botao(478, "🔓", lambda: muda_modo("anterior" if livre.is_set() else "total"))
+        self.botao(512, "⏯", alterna_pausa)
+        self.botao(544, "✕", self.sair)
         for w in (r, b, self.painel, self.ponto, self.titulo, self.linha):
             w.bind("<Button-1>", lambda e: setattr(self, "pega", (e.x_root - r.winfo_x(), e.y_root - r.winfo_y())))
             w.bind("<B1-Motion>", lambda e: r.geometry(f"+{e.x_root - self.pega[0]}+{e.y_root - self.pega[1]}"))
@@ -672,29 +773,43 @@ class Popup:
             return w
 
         rotulo(112, 8, 200, "mais rápido  →  mais forte")
-        rotulo(312, 8, 200, "Já usado do seu plano")
+        rotulo(312, 8, 250, "Já usado do seu plano")
         self.empresas, self.modelos, self.consumo = {}, {}, {}
         for i, (empresa, modelos) in enumerate(motores.MODELOS.items()):
             y = 32 + 24 * i
             self.empresas[empresa] = rotulo(14, y, 96, motores.NOMES[empresa], lambda e=empresa: usa_empresa(e))
             for n, (nome, id) in enumerate(modelos):
                 self.modelos[f"{empresa}:{id}"] = rotulo(112 + 64 * n, y, 62, nome, lambda e=empresa, n=n: usa_modelo(e, n))
-            self.consumo[empresa] = rotulo(312, y, 200)
-        self.leitura = rotulo(14, 122, 260, acao=lambda: liga_leitura(not lendo.is_set()))
-        self.voz = rotulo(278, 122, 234, acao=troca_voz)
+            self.consumo[empresa] = rotulo(312, y, 250)
+        rotulo(14, 112, 40, "Modo:")
+        lugares = {"cuidadoso": (56, 70, "Cuidadoso"), "rápido": (132, 70, "⚡ Rápido"), "total": (208, 120, "🔓 Permissão total")}
+        self.modos = {m: rotulo(x, 112, w, nome, lambda m=m: muda_modo(m)) for m, (x, w, nome) in lugares.items()}
+        self.sobre = rotulo(334, 112, 236)
+        self.fast = rotulo(14, 136, 556, acao=lambda: liga_fast(not fast.is_set()))
+        self.leitura = rotulo(14, 160, 260, acao=lambda: liga_leitura(not lendo.is_set()))
+        self.voz = rotulo(312, 160, 250, acao=troca_voz)
 
     def abre_painel(self) -> None:
-        """O painel aparece acima da barra, que não sai do lugar."""
-        r, self.aberto = self.raiz, not self.aberto
-        y = r.winfo_y() + (-self.P if self.aberto else self.P)
-        r.geometry(f"{self.L}x{self.A + (self.P if self.aberto else 0)}+{r.winfo_x()}+{max(0, y)}")
-        self.barra.place(y=self.P if self.aberto else 0)
+        self.aberto = not self.aberto
         if self.aberto:
-            self.painel.place(x=0, y=0)
             em_uso = [split_spec(m)[0] for m in rodizio.ordem] if rodizio else []
             for e in motores.MODELOS:
                 self.usos[e] = self.usos.get(e, "consultando...") if e in em_uso else "não está em uso"
             uso.consulta(em_uso, lambda e, texto: avisos.put(("uso", (e, texto))))
+        self.mostra()
+
+    def ajusta(self, linhas: int) -> None:
+        """A barra e o painel crescem para cima: a base não sai do lugar."""
+        barra = self.A + (linhas - 1) * self.fonte.metrics("linespace")
+        if (barra, self.aberto) == self.tamanho:
+            return
+        r, total = self.raiz, barra + (self.P if self.aberto else 0)
+        antes = self.tamanho[0] + (self.P if self.tamanho[1] else 0)
+        self.tamanho = barra, self.aberto
+        r.geometry(f"{self.L}x{total}+{r.winfo_x()}+{max(0, r.winfo_y() + antes - total)}")
+        self.barra.place(height=barra)
+        if self.aberto:
+            self.painel.place(x=0, y=0, relwidth=1.0)
         else:
             self.painel.place_forget()
 
@@ -707,6 +822,12 @@ class Popup:
             self.consumo[empresa].config(text=self.usos.get(empresa, ""))
         for espec, w in self.modelos.items():
             w.config(fg=AZUL if espec in ordem else FRACO, font=("Segoe UI Semibold" if espec in ordem else "Segoe UI", 9))
+        atual = modo()
+        for m, w in self.modos.items():
+            w.config(fg=COR_DO_MODO[m] if m == atual else FRACO, font=("Segoe UI Semibold" if m == atual else "Segoe UI", 9))
+        self.sobre.config(text={"cuidadoso": "só o que parecer pedido", "rápido": "tudo o que você falar"}.get(atual, "não pergunta nada"))
+        ligado = "LIGADO" if fast.is_set() else "desligado"
+        self.fast.config(text=f"Fast do ChatGPT: {ligado}   (responde antes e gasta mais do plano)", fg=RAIO if fast.is_set() else FRACO)
         self.leitura.config(text=f"Ler cartões do Anki: {'LIGADO' if lendo.is_set() else 'desligado'}", fg=AZUL if lendo.is_set() else FRACO)
         self.voz.config(text=f"Voz: {voz.nome} ⇄  (Microsoft, online)")
 
@@ -718,7 +839,7 @@ class Popup:
 
     def recebe(self, tipo: str, texto: str) -> None:
         if tipo == "motor":
-            self.motor.config(text=f"{texto} ▴")
+            self.nome = texto
         elif tipo == "uso":
             self.usos[texto[0]] = texto[1]
         elif tipo == "ignorado":
@@ -730,7 +851,8 @@ class Popup:
                 if self.recado and time.monotonic() < self.recado_ate:
                     return  # a resposta falada vale mais que "Feito"
                 texto = RESULTADO.get(texto, "Terminei")
-            self.recado, self.recado_fim, self.recado_ate = texto, "", time.monotonic() + (12 if tipo == "fala" else 5)
+            tempo = max(12, len(texto) / 12) if tipo == "fala" else 5  # o comprido fica mais tempo na tela
+            self.recado, self.recado_fim, self.recado_ate = texto, "", time.monotonic() + tempo
         elif not (pausado.is_set() and tipo in ("ouvindo", "fazendo", "carregando")):
             self.estado, self.detalhe = tipo, texto
             self.atravessa(tipo == "fazendo")
@@ -741,31 +863,47 @@ class Popup:
         """Encurta o texto até caber na linha, sem cortar o fim (é nele que
         aparece a tecla que autoriza)."""
         largura = lambda t: self.fonte.measure(t + fim)  # noqa: E731
-        if largura(texto) > 460:
-            while texto and largura(texto + "...") > 460:
+        if largura(texto) > self.L - 58:
+            while texto and largura(texto + "...") > self.L - 58:
                 texto = texto[:-1]
             texto += "..."
         return texto + fim
 
+    def quebra(self, texto: str) -> str:
+        """O recado em até LINHAS linhas: a resposta da IA não some no meio."""
+        linhas, resto = [], " ".join(texto.split()).split(" ")
+        while resto and len(linhas) < self.LINHAS - 1:
+            n = 1
+            while n < len(resto) and self.fonte.measure(" ".join(resto[: n + 1])) <= self.L - 58:
+                n += 1
+            linhas.append(self.cabe(" ".join(resto[:n])))
+            resto = resto[n:]
+        return "\n".join([*linhas, self.cabe(" ".join(resto))] if resto else linhas)
+
     def mostra(self) -> None:
         cor, titulo = VISUAL[self.estado]
         if self.estado == "pergunta":
-            linha = self.cabe(self.detalhe, f"   |   {self.tecla} = sim")
+            linha = self.cabe(self.detalhe, f"   |   toque no {self.tecla} = sim")
         elif self.recado and time.monotonic() < self.recado_ate:
-            linha = self.cabe(self.recado, self.recado_fim)
+            linha = self.cabe(self.recado, self.recado_fim) if self.recado_fim else self.quebra(self.recado)
         elif self.estado == "ouvindo" and anki.na_frente():
             linha = f'Diga: "Mostrar resposta", "Errei", "Clica em bom"   |   {self.tecla} pausa'
         elif self.estado == "ouvindo":
-            linha = f'Diga: "Abra a calculadora"   |   {self.tecla} pausa'
+            linha = f'Diga: "{DICAS[int(time.monotonic() // 8) % len(DICAS)]}"   |   {self.tecla} pausa'
         elif self.estado == "pausado":
-            linha = f"Microfone desligado. Toque {self.tecla} para voltar a ouvir"
+            linha = f"Microfone desligado. Toque no {self.tecla} para voltar a ouvir"
         else:
             linha = self.cabe(self.detalhe)
-        rapido = ligeiro.is_set()
+        atual, com_fast = modo(), fast.is_set() and rodizio is not None and rodizio.atual.startswith("chatgpt:")
+        nome = {"cuidadoso": "", "rápido": " (rápido)", "total": " (permissão total)"}[atual]
         self.ponto.config(fg=cor)
-        self.titulo.config(text=titulo + (" (rápido)" if rapido and self.estado == "ouvindo" else ""))
+        self.titulo.config(text=titulo + (nome if self.estado == "ouvindo" else ""), fg=PERIGO if atual == "total" else TEXTO)
         self.linha.config(text=linha)
-        self.raio.config(fg=RAIO if rapido else FRACO)
+        self.motor.config(text=self.nome and f"{self.nome}{' · Fast' if com_fast else ''} ▴", fg=RAIO if com_fast else AZUL)
+        self.raio.config(fg=RAIO if atual == "rápido" else FRACO)
+        self.cadeado.config(fg=PERIGO if atual == "total" else FRACO)
+        self.raiz.configure(highlightthickness=2 if atual == "total" else 0)
+        self.ajusta(linha.count("\n") + 1)
         if self.aberto:
             self.mostra_painel()
 
