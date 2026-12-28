@@ -36,6 +36,7 @@ import comandos
 import janelas
 import juizo
 import leitor
+import microfone
 import motores
 import ouvido
 import uso
@@ -210,6 +211,8 @@ def para_a_ia(texto: str) -> bool:
         return False
     lado, frente = situacao()
     acao = atalhos.entende(texto, lado, frente, ligeiro.is_set() or bool(chamado) or agora < chamada_ate)
+    if acao is None and lado and frente and not conversa.combinados():  # com um combinado, a IA precisa ouvir a resposta
+        acao = atalhos.emendado(texto, lado)
     ouvi_a_leitura = voz.cobre(agora - ouvido.duracao - 1)
     if acao and not (acao[0] in DO_COMPUTADOR and (fazendo or ouvi_a_leitura)) and faz(*acao):
         chamada_ate = 0.0
@@ -460,7 +463,10 @@ async def dirigida(self, texto: str, partial: bool = False):
 
 async def transcreve(self, pcm: bytes, rate: int) -> str:
     """No lugar da transcrição do Freefall."""
-    return await asyncio.to_thread(ouvido.transcreve, pcm, rate)
+    inicio = time.monotonic()
+    texto = await asyncio.to_thread(ouvido.transcreve, pcm, rate)
+    print(f"transcrita em {time.monotonic() - inicio:.2f} s")
+    return texto
 
 
 async def voz_continua(args, cfg, decider, brain, out):
@@ -498,7 +504,9 @@ async def voz_continua(args, cfg, decider, brain, out):
 
 def instala() -> None:
     motores.instala()
+    microfone.instala()
     motores.ao_falar = lambda texto: avisos.put(("fala", texto))
+    microfone.ao_trocar = lambda nome: avisos.put(("fala", f"Agora ouço por: {nome}"))
     safety.terminal_confirm = confirma
     cli._voice_start = voz_continua
     VoicePipeline._addressed = dirigida
@@ -641,13 +649,17 @@ def ciclo(real: bool, registro: Registro) -> None:
     avisos.put(("motor", nome_do_motor(rodizio.atual)))
     if rodizio.atual.startswith("chatgpt:"):  # adianta enquanto a voz carrega
         threading.Thread(target=lambda: tenta(motores.comando_chatgpt), daemon=True).start()
+    detector = threading.Thread(target=microfone.prepara, daemon=True)
+    detector.start()
     ouvido.carrega()
+    detector.join()
     if pausado.is_set():
         avisos.put(("pausado", ""))
     while True:
         if pausado.is_set():
-            time.sleep(0.05)
-            continue
+            microfone.fecha()
+            while pausado.is_set():
+                time.sleep(0.05)
         trocou.clear()
         motor, inicio, codigo = rodizio.atual, time.monotonic(), 0
         cerebro, registro.erro = None, ""

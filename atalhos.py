@@ -11,7 +11,7 @@ import threading
 import unicodedata
 
 import comandos
-from juizo import CHAMADO
+from juizo import CHAMADO, e_pedido
 
 _GENTILEZA = r"(?:por favor|por gentileza|agora|entao|ok|ai|la|pra mim|para mim|pode|voce pode)"
 _GENTILEZA_CRUA = r"(?:por favor|por gentileza|please|agora|ent[ãa]o|ok|a[íi]|l[áa]|(?:pra|para) mim|voc[êe] pode|pode)"
@@ -35,10 +35,11 @@ def crua(texto: str) -> str:
 # O botão se chama "De novo", mas todo mundo diz "errei". "Clica de novo" é
 # outra coisa (repetir o clique): para o botão, "clica em de novo".
 _NOTAS = {"errei": "errei", "errado": "errei", "errada": "errei", "de novo": "errei", "dificil": "difícil", "facil": "fácil",
-          **dict.fromkeys(("bom", "boa", "bons", "bon", "bone", "bones", "bong", "bond", "bonus"), "bom")}  # fmt: skip
+          "again": "errei", "hard": "difícil", "easy": "fácil",
+          **dict.fromkeys(("bom", "boa", "bons", "bon", "bone", "bones", "bong", "bond", "bonus", "good"), "bom")}  # fmt: skip
 _BOTAO = re.compile(
-    r"(?:(clic\w+|cliqu\w+|click\w*|apert\w+|marc\w+|marqu\w+|escolh\w+|coloc\w+|bota|poe|nota|botao)(?: (?:em|no|na|o|a|como|de|botao))*"
-    r"|(foi|esse foi|essa foi|eu)) (errei|errado|errada|(?<=(?:em|no) )de novo|dificil|boa|bo[mn]s?|bones?|bon[gd]|bonus|facil)(?: essa| esse)?"
+    r"(?:(clic\w+|cliqu\w+|click\w*|apert\w+|marc\w+|marqu\w+|escolh\w+|coloc\w+|bota|poe|nota|botao)(?: (?:em|no|na|o|a|como|de|botao|on|the))*"
+    r"|(foi|esse foi|essa foi|eu)) (errei|errado|errada|(?<=(?:em|no) )de novo|dificil|boa|bo[mn]s?|bones?|bon[gd]|bonus|facil|good|again|hard|easy)(?: essa| esse)?"
 )
 # Como o reconhecedor às vezes escreve "clica em", "errei" e "desfazer". Vale só
 # com um cartão na tela e só com o verbo na frente: "é raiva" pode ser resposta.
@@ -49,7 +50,7 @@ _SOA_COMO = (
     (re.compile(r"^(?:erei|irei)$"), "errei"),
     (re.compile(r"^(?:e|di)sfazer$"), "desfazer"),
 )
-_MOSTRAR = re.compile(r"(?:me )?(?:mostr\w+|v[eê]r?|vej\w+|vir\w+|revel\w+|abr\w+|show)(?: me)?(?: a| o| the)? (?:respostas?|verso|answer|carta|cartao)")
+_MOSTRAR = re.compile(r"(?:(?:clic\w+|cliqu\w+|click|apert\w+) (?:em |no |on )?)?(?:me )?(?:mostr\w+|v[eê]r?|vej\w+|vir\w+|revel\w+|abr\w+|show)(?: me)?(?: a| o| the)? (?:respostas?|verso|answer|carta|cartao)")
 _LER = re.compile(r"(?:le|leia|ler|ouvir|repete|repita|repetir)(?: em voz alta)?(?: (?:a|o|essa|esse|de))*(?: (pergunta|questao|cartao|carta|frente|resposta|verso|novo|isso))?")
 _DESFAZER = re.compile(r"(?:desf(?:az|azer|aca)|volt(?:a|ar|e))(?: (?:isso|a nota|a resposta|o ultimo|a ultima|o cartao|a carta))?")
 
@@ -117,9 +118,33 @@ _MUSICA = re.compile(r"(?:paus\w+|continu\w+|despaus\w+)(?: a| o)? (?:musica|vid
 _MUDO = re.compile(r"(?:tir\w+|deslig\w+|silenci\w+|volt\w+|lig\w+|corta)(?: o)? som|mudo")
 
 
+_FRASES, _TRECHOS = re.compile(r"(?<=[.!?…])\s+"), re.compile(r"[.!?…,;:]+\s+")
+_REPETIDA = re.compile(r"(\S+(?: \S+)+?)(?: \1)+")
+
+
 def entende(texto: str, lado: str = "", frente: bool = False, solto: bool = False):
     """(ação, alvo) ou None. `lado`: o que o Anki mostra ("pergunta" ou
     "resposta"); `frente`: ele é a janela em uso; `solto`: modo rápido."""
+    # Quem acha que não foi ouvido repete: "Mostrar resposta. Mostra a resposta."
+    repetida = _REPETIDA.fullmatch(limpa(texto))
+    partes = [repetida[1]] if repetida else [p for p in _FRASES.split(texto) if re.search(r"\w", p)]
+    acao = _uma(partes[0], lado, frente, solto) if partes else None
+    if acao and all(_uma(p, lado, frente, solto) == acao for p in partes[1:]):
+        return acao
+    return _uma(texto, lado, frente, solto) if len(partes) > 1 else None
+
+
+def emendado(texto: str, lado: str):
+    """O comando do Anki dito logo depois da resposta: "Pericardite aguda. Mostrar a
+    resposta.", "não sei, mostra a resposta". None se antes houver outro pedido."""
+    *antes, fim = _TRECHOS.split(texto.strip())
+    if not antes or len(fim.split()) < 2 or any(map(e_pedido, antes)):
+        return None
+    acao = _anki(limpa(fim), lado, True, False)
+    return acao if acao and acao[0] == "anki" else None
+
+
+def _uma(texto: str, lado: str, frente: bool, solto: bool):
     t = limpa(texto)
     if lado and (a := _anki(t, lado, frente, solto)):
         return a

@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest import mock
 
 import atalhos
+import microfone
 import ouvido
+import teste_microfone as som
 from freefall.audio.sources import read_wav
 
 AUDIOS = sorted((Path(__file__).parent / "teste_audio").glob("*.wav"))
@@ -25,6 +27,18 @@ class Ouvido(unittest.TestCase):
                 entendida = atalhos.entende(texto, lado, True) or ("", "")
                 self.assertEqual(entendida[1] if entendida[0] == "anki" else "", "" if acao == "nada" else acao, texto)
         self.assertIsInstance(ouvido._motor, ouvido.Cohere, "usou a reserva")
+
+    def test_comandos_com_o_som_amplificado_do_lark(self):
+        """Do som como o Windows entrega até a ação, com o ruído da sala."""
+        microfone.prepara()
+        for nome, lado in (("mostrar - mostrar resposta (fa).wav", "pergunta"), ("bom - clica em bom (f3).wav", "resposta"),
+                           ("errei - clicar em errei (f3).wav", "resposta"), ("difícil - difícil (al).wav", "resposta")):  # fmt: skip
+            aparelho, textos = microfone.Microfone(), []
+            som.recebe(aparelho, som.cena(4, (1.5, som.fala(nome, 0))))
+            for pcm, microfone.ouvinte.ganho in aparelho.fila:
+                textos += [ouvido.transcreve(e.pcm) for e in microfone.ouvinte.feed(pcm, emit_speech=False) if e.kind == "end"]
+            with self.subTest(nome):
+                self.assertEqual([atalhos.entende(t, lado, True) for t in textos], [("anki", nome.split(" - ")[0])], textos)
 
     def test_silencio_e_som_curto_demais(self):
         self.assertEqual(ouvido.transcreve(b"\0\0" * 500), "")

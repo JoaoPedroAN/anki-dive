@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -25,6 +26,7 @@ import confianca
 import janelas
 import juizo
 import leitor
+import microfone
 import rapido
 import uso
 from freefall.commands import parse_line
@@ -122,6 +124,32 @@ class Atalhos(unittest.TestCase):
     def test_bom_sozinho_so_no_modo_rapido(self):
         self.entende({"Bom.": ("anki", "bom"), "Bone.": ("anki", "bom"), "Que bom": None}, lado="resposta", frente=True, solto=True)
         self.entende({"Bone.": None, "Clica em bons.": ("anki", "bom")}, lado="resposta", frente=True)
+
+    def test_repetir_o_comando_vale_uma_vez(self):
+        """Quem acha que não foi ouvido repete. Antes, ia para a IA ou não era feito."""
+        self.entende({"Mostra a resposta. Mostrar resposta. Show the answer.": ("anki", "mostrar"), "mostra a resposta mostra a resposta": ("anki", "mostrar"),
+                      "Mostrar resposta. Clica em bom.": None}, lado="pergunta", frente=True)  # fmt: skip
+        for solto in (False, True):
+            self.entende({"Click on good, click on good.": ("anki", "bom"), "Errei. Errei!": ("anki", "errei")},
+                         lado="resposta", frente=True, solto=solto)  # fmt: skip
+        self.entende({"Fecha a janela. Close the window.": ("janela", ("fechar", "")), "Nova aba. Nova aba.": ("tecla", ("ctrl+t", "Nova aba")),
+                      "Abre o Anki. Abre o Zoom.": None, "Muito, muito bom.": None, "...": None, "": None})  # fmt: skip
+
+    def test_anki_em_ingles(self):
+        ingles = {"Click on Good.": "bom", "Click on again": "errei", "Click hard": "difícil", "Clicking on the easy": "fácil", "Hard.": "difícil"}
+        self.entende({t: ("anki", n) for t, n in ingles.items()}, lado="resposta", frente=True)
+        self.entende({"Good.": None, "Good morning": None, "It's hard": None}, lado="resposta", frente=True)
+        self.entende({"Show the answer.": ("anki", "mostrar"), "Clica em mostrar resposta": ("anki", "mostrar")}, lado="pergunta", frente=True)
+
+    def test_comando_emendado_na_resposta_falada(self):
+        """Quem estuda responde em voz alta e já pede o próximo passo."""
+        for texto, acao in {
+            "Pericardite aguda. Mostrar a resposta.": "mostrar", "Não sei, mostra a resposta.": "mostrar", "Ah, é a B... Clica em errei!": "errei",
+        }.items():  # fmt: skip
+            self.assertEqual(atalhos.emendado(texto, "pergunta"), ("anki", acao), texto)
+        for texto in ("Pericardite aguda.", "Insuficiência mitral, difícil.", "A dose é de 2 mg, fácil.", "Abre o Chrome. Mostrar a resposta.",
+                      "Eu queria mostrar a resposta", "Mostrar a resposta. Pericardite aguda."):  # fmt: skip
+            self.assertIsNone(atalhos.emendado(texto, "pergunta"), texto)
 
     def test_anki_atras_de_outra_janela_so_com_o_nome_completo(self):
         self.entende({"Clica em bom": ("anki", "bom"), "Errei": None, "Repete": None}, lado="resposta")
@@ -489,6 +517,8 @@ class SemIA(unittest.TestCase):
         self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
         self.assertTrue(rapido.para_a_ia("Resume o critério de Duke pra mim"))
         self.assertTrue(rapido.para_a_ia("Freefall, aquele outro baralho"))
+        self.assertFalse(rapido.para_a_ia("Pericardite aguda. Mostrar a resposta."), "o comando no fim é feito na hora")
+        self.assertEqual(self.apertou, ["mostrar"])
 
     def test_combinado_faz_a_resposta_falada_valer_como_pedido(self):
         """Como no BUA Dive: a pessoa explica a regra por voz e depois só responde."""
@@ -505,6 +535,7 @@ class SemIA(unittest.TestCase):
         rapido.muda_modo("total")
         self.assertTrue(rapido.para_a_ia("Levotiroxina."))
         self.assertFalse(rapido.para_a_ia("Mostrar resposta"), "o comando do Anki continua sendo na hora")
+        self.assertTrue(rapido.para_a_ia("Infarto. Mostrar a resposta."), "aqui a IA precisa saber o que foi respondido")
         rapido.para_a_ia("Esquece tudo")
         self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
 
@@ -874,10 +905,18 @@ class Popup(unittest.TestCase):
             return 1 if erro else 0
 
         with mock.patch.multiple(rapido.motores, prepara=lambda m: None, le_ordem=lambda: list(ordem), comando_chatgpt=lambda: []), \
-             mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.ouvido, "carrega"), \
+             mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.ouvido, "carrega"), mock.patch.object(microfone, "prepara"), \
              mock.patch.object(rapido.trocou, "wait"), self.assertRaises(KeyboardInterrupt):  # fmt: skip
             rapido.ciclo(True, registro)
         return vistos
+
+    def test_na_pausa_o_microfone_e_desligado(self):
+        rapido.pausado.set()
+        volta = threading.Timer(0.3, rapido.pausado.clear)
+        volta.start()
+        with mock.patch.object(microfone, "fecha") as fecha:
+            self.ciclos(("", []))
+        fecha.assert_called_once_with()
 
     def test_falhou_antes_de_agir_repete_com_a_proxima(self):
         self.assertEqual(self.ciclos(("usage limit", [])), [("chatgpt:a", ""), ("claude-code:b", "Abra o Chrome")])
