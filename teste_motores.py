@@ -43,7 +43,7 @@ class Roteiro(agentes.Agente):
     """Agente que segue um roteiro: cada lista de linhas é uma chamada."""
 
     programa = pasta = "roteiro"
-    lotes, respostas, mexeu = [], [], False
+    lotes, respostas, mexeu, no_meio, no_fim = [], [], False, "", ""
 
     async def abre(self):
         pass
@@ -53,7 +53,12 @@ class Roteiro(agentes.Agente):
         for lote in type(self).lotes:
             if type(self).mexeu:
                 maos.cerebro.interrupt("user mouse")
+            if type(self).no_meio:  # dita enquanto o modelo pensava
+                maos.cerebro.add_utterance(type(self).no_meio)
+                type(self).no_meio = ""
             type(self).respostas.append(await maos.executar(lote))
+        if type(self).no_fim:  # dita quando ele já estava terminando
+            maos.cerebro.add_utterance(type(self).no_fim)
         return agentes.Fim(True, "Pronto, terminei.")
 
 
@@ -74,10 +79,10 @@ class Fluxo(unittest.TestCase):
             p.start()
             cls.addClassCleanup(p.stop)
 
-    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False):
+    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim=""):
         """Devolve (linhas que rodaram, perguntas feitas, falas, saída)."""
         feitas, falas, saida = [], [], io.StringIO()
-        Roteiro.lotes, Roteiro.respostas, Roteiro.mexeu = lotes, [], mexeu
+        Roteiro.lotes, Roteiro.respostas, Roteiro.mexeu, Roteiro.no_meio, Roteiro.no_fim = lotes, [], mexeu, no_meio, no_fim
         original = motores.Cerebro._dispatch
 
         async def dispatch(cerebro, cmd, *a, **k):
@@ -126,9 +131,42 @@ class Fluxo(unittest.TestCase):
     def test_chatgpt_passa_pelas_mesmas_travas(self):
         feitas, perguntas, *_ = self.roda("Leia essa página", ["click 60 40"], sob=ENVIAR, chatgpt=True)
         self.assertEqual((feitas, perguntas), ([], ['clicar em "Enviar"']))
-        self.assertIn(motores.CONVERSA, [m.content for m in self.mensagens])
+        self.assertIn("always on", self.mensagens[-1].content)
         feitas, perguntas, *_ = self.roda("Abra a calculadora", [*ABRE, 'say "Abri"', 'done "Abri"'], foco=BUSCA, chatgpt=True)
         self.assertEqual((feitas[:3], perguntas), (ABRE, []))
+
+    def test_pedido_novo_nao_leva_os_antigos(self):
+        """Todo pedido que não terminava ficava em disco e ia junto com os seguintes."""
+        self.assertIn("stopped", self.roda("Apague o relatório da Maria", ["press del"], foco=ARQUIVO)[3])
+        self.roda("Abra a calculadora", ['done "ok"'], chatgpt=True)
+        enviado = " ".join(str(m.content) for m in self.mensagens)
+        self.assertIn("calculadora", enviado)
+        self.assertNotIn("Maria", enviado)
+
+    def test_fala_no_meio_da_tarefa_chega_ao_modelo(self):
+        """O que era dito enquanto ele pensava se perdia."""
+        self.roda("Abra a calculadora", ABRE, ["press win"], foco=BUSCA, no_meio="e soma dois mais dois")
+        self.assertIn("The user now says: 'e soma dois mais dois'", Roteiro.respostas[0][0])
+        self.assertNotIn("now says", Roteiro.respostas[1][0], "só uma vez")
+        self.assertEqual(rapido.sobra(), "")
+
+    def test_fala_no_fim_da_tarefa_vira_o_proximo_pedido(self):
+        self.roda("Abra a calculadora", ABRE, foco=BUSCA, no_fim="agora abre o Chrome")
+        self.assertEqual(rapido.sobra(), "agora abre o Chrome")
+        self.assertEqual(rapido.sobra(), "")
+
+    def test_modo_rapido_muda_a_instrucao_e_a_fila_do_chatgpt(self):
+        self.addCleanup(agentes.ligeiro.clear)
+        gpt = motores.chat("gpt-6-luna")
+        self.assertNotIn("serviceTier", gpt._thread_params("x"))
+        self.assertIn("clearly people talking", agentes.instrucoes())
+        agentes.ligeiro.set()
+        self.assertEqual(gpt._thread_params("x")["serviceTier"], "priority")
+        self.assertIn("without asking back", agentes.instrucoes())
+        self.roda("aquele negócio lá", ['done "ok"'], chatgpt=True)
+        self.assertIn("hands-free", self.mensagens[-1].content)
+        # Enviar e apagar continuam perguntando.
+        self.assertEqual(self.roda("Leia essa página", ["click 60 40"], sob=ENVIAR)[:2], ([], ['clicar em "Enviar"']))
 
     def test_pessoa_mexeu_no_mouse_nada_roda_as_cegas(self):
         feitas, *_ = self.roda("Abra a calculadora", ABRE, foco=BUSCA, mexeu=True)

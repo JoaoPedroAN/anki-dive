@@ -5,7 +5,7 @@ import re
 from freefall.decide.local import risky
 
 # ------------------------------------------------------- a fala é um pedido?
-CHAMADO = re.compile(r"^\W*(?:ei |oi |ok )?fr[ie]+\s?-?f[aoó]u?l+\b", re.I)
+CHAMADO = re.compile(r"^\W*(?:ei |oi |ok |hey )?(?:fr[ie]+\s?-?f[aoó]u?l+|fr[ei]fa)\b\W*", re.I)
 _ANTES = (
     r"(?:por (?:favor|gentileza)|ei|oi|olá|ó|olha|agora|então|e|aí|lá|bom|ok|beleza|certo|tá bom|tá|não|sim|depois|"
     r"também|só|você (?:pode|consegue|poderia)|pode|consegue|poderia|dá (?:pra|para)|(?:eu )?(?:quero|queria|preciso)"
@@ -49,13 +49,15 @@ _COISAS = re.compile(
     r"cronômetro|claude|chatgpt|gemini|codex|antigravity)\b",
     re.I,
 )
+# O reconhecedor às vezes escreve em inglês o que foi dito em português.
+_EM_INGLES = re.compile(r"^\W*(?:open|close|click|show|type|search|scroll|play|minimize|maximize)\b(?!.*\b(?:door|gate|fridge|lights?)\b).+\w", re.I)
 _E_VERBO, _E_FISICO, _E_COMUM = (re.compile(rf"{_INICIO}(?:{v})\b", re.I) for v in (_VERBOS, _FISICOS, _COMUNS))
 
 
 def e_pedido(texto: str) -> bool:
     """A fala é um pedido para o computador? Começar por "Freefall" sempre vale.
     Na dúvida, não: a pessoa pode repetir começando por "Freefall"."""
-    if CHAMADO.match(texto):
+    if CHAMADO.match(texto) or _EM_INGLES.match(texto):
         return True
     for frase in re.split(r"(?<=[.!?;])\s+", texto):
         if _E_VERBO.match(frase) or _E_FISICO.match(frase) and not _CASA.search(frase):

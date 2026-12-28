@@ -35,8 +35,23 @@ SEM_JANELA = subprocess.CREATE_NO_WINDOW
 _SO_LINHAS = "Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences."
 _PIXELS = "Coordinates are pixels of the newest screenshot."
 _POR_FERRAMENTA = f"""You act only through two tools of the MCP server {SERVIDOR}. `executar` runs command lines, given as {{"commands": ["one command", "another command"]}}, and returns the result with a fresh screenshot. `ver_tela` returns the current screenshot; use it only when you have none. {_PIXELS} Never write command lines in your reply, and never use any other tool.
-When the task is complete, or you need the user, reply with one short plain sentence in the user's language and stop: it is shown on screen. Do not use say or done.
-The request was heard by a microphone that is always on. If it is clearly people talking to each other and not a request for this computer, run nothing and reply only {IGNORADO}."""
+When the task is complete, or you need the user, reply with one short plain sentence in the user's language and stop: it is shown on screen. Do not use say or done."""
+
+ligeiro = threading.Event()  # modo rápido: tudo o que a pessoa fala é pedido
+_CUIDADOSO = (
+    "The request was heard by a microphone that is always on. If it is clearly people talking to each other and not a "
+    "request for this computer, {nada}."
+)
+_RAPIDO = (
+    "The user turned on hands-free mode and speaks to the computer loosely, without a wake word; the text may be "
+    "Portuguese that was misheard. Do the most likely request at once, in the fewest steps, without asking back. Only "
+    "if nothing in it can be meant for this computer, {nada}."
+)
+
+
+def escuta(nada: str) -> str:
+    """O que o modelo deve saber sobre a fala. `nada`: como ele diz que não era pedido."""
+    return (_RAPIDO if ligeiro.is_set() else _CUIDADOSO).format(nada=nada)
 
 
 def instrucoes(grade: str = "pixels") -> str:
@@ -46,7 +61,7 @@ def instrucoes(grade: str = "pixels") -> str:
     texto = _POR_FERRAMENTA
     if grade != "pixels":
         texto = texto.replace(_PIXELS, "Coordinates are always on that 0-1000 grid, over the newest screenshot.")
-    return base.replace(_SO_LINHAS, texto)
+    return base.replace(_SO_LINHAS, f"{texto}\n{escuta(f'run nothing and reply only {IGNORADO}')}")
 
 
 @dataclass

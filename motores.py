@@ -13,6 +13,7 @@ from pathlib import Path
 import freefall.brain
 import freefall.cli as cli
 import freefall.providers
+import freefall.tasks
 from freefall.act.mapping import Mapping
 from freefall.brain.loop import Brain, RunResult
 from freefall.clock import ActionTiming
@@ -28,26 +29,34 @@ from olho import Olho
 
 AQUI = Path(__file__).resolve().parent
 ORDEM = AQUI / "motor.txt"
-PADRAO = ["chatgpt:gpt-6-luna", "claude-code:haiku", "antigravity:gemini-4-hydrogen-low"]
+# Três modelos de cada empresa, do mais rápido e barato ao mais forte.
+MODELOS = {
+    "chatgpt": (("Luna", "gpt-6-luna"), ("Terra", "gpt-6.1-terra"), ("Astra", "gpt-6.3-astra")),
+    "claude-code": (("Haiku", "haiku"), ("Sonnet", "sonnet"), ("Opus", "opus")),
+    "antigravity": (("Hydrogen", "gemini-4-hydrogen-low"), ("Neon", "gemini-4-neon-low"), ("Carbon", "gemini-4-carbon-low")),
+}  # fmt: skip
+PADRAO = [f"{e}:{m[0][1]}" for e, m in MODELOS.items()]
 NOMES = {"chatgpt": "ChatGPT", "claude-code": "Claude", "antigravity": "Antigravity", "gemini": "API Gemini"}
 PROGRAMAS = {"chatgpt": "codex.exe", **{v: c.programa for v, c in agentes.TIPOS.items()}}
 # O Codex da pessoa pode passar por um programa intermediário, que dobra a
 # espera. Só aqui, ele fala direto com o ChatGPT.
 DIRETO = ["-c", 'openai_base_url="https://chatgpt.com/backend-api/codex"']
-ESPERA_CHATGPT_S = 20
+ESPERA_CHATGPT_S = 20  # o modelo mais rápido; os outros pensam mais
 LIMITE_S = 240  # tarefa conduzida pelo Claude ou Antigravity
 SIMULADO = (
     "\nThis is a simulation: nothing really runs and the screen never changes. Send the whole list of commands once, "
     "then say in one sentence what would happen."
 )
-CONVERSA = (
-    "The request was heard by a microphone that is always on. If it is clearly people talking to each other and "
-    f'not a request for this computer, write only: done "{agentes.IGNORADO}"'
-)
 
 
 def nome(espec: str) -> str:
     return NOMES.get(split_spec(espec)[0], espec)
+
+
+def modelo(espec: str) -> str:
+    """ "claude-code:haiku" -> "Haiku" """
+    empresa, id = split_spec(espec)
+    return next((n for n, m in MODELOS.get(empresa, ()) if m == id), id)
 
 
 def le_ordem() -> list[str]:
@@ -94,12 +103,20 @@ class ChatGPT(chatgpt.ChatGPTProvider):
         return comando_chatgpt()
 
     async def stream(self, messages, **k):
-        async for parte in ate_a_pausa(super().stream([*messages, Message("system", CONVERSA)], **k)):
+        escuta = Message("system", agentes.escuta(f'write only: done "{agentes.IGNORADO}"'))
+        async for parte in ate_a_pausa(super().stream([*messages, escuta], **k)):
             yield parte
+
+    def _thread_params(self, instructions: str) -> dict:
+        p = super()._thread_params(instructions)
+        if agentes.ligeiro.is_set():
+            p["serviceTier"] = "priority"  # o "Fast" do ChatGPT: responde antes e gasta mais do plano
+        return p
 
 
 def chat(modelo: str, config=None) -> ChatGPT:
-    return ChatGPT(modelo, workdir=str(agentes.PASTA / "chatgpt-workdir"), turn_timeout_s=ESPERA_CHATGPT_S)
+    espera = ESPERA_CHATGPT_S * (1 if modelo == MODELOS["chatgpt"][0][1] else 3)
+    return ChatGPT(modelo, workdir=str(agentes.PASTA / "chatgpt-workdir"), turn_timeout_s=espera)
 
 
 # ------------------------------------------------------ Claude e Antigravity
@@ -162,10 +179,22 @@ class Cerebro(Brain):
         super().__init__(provider=provider, **k)
         self.agente = self.liberado = None
         self.pergunta = ""
+        self.contadas = 0  # quantas falas o modelo já recebeu
         if isinstance(provider, Agente):
             vendedor, modelo = split_spec(provider.name)
             tipo = agentes.TIPOS[vendedor]
             self.agente = tipo(modelo, ponte(), confianca.acha(tipo.programa))
+
+    # -------------------------------------------------- falas no meio da tarefa
+    def _log(self, tipo, **dados):
+        if tipo == "turn":  # o pedido deste passo já leva tudo o que foi dito
+            self.contadas = len(self.transcript)
+        super()._log(tipo, **dados)
+
+    def novas_falas(self) -> list[str]:
+        """O que a pessoa disse e o modelo ainda não ouviu."""
+        novas, self.contadas = self.transcript[self.contadas :], len(self.transcript)
+        return novas
 
     # ------------------------------------------------------------- travas
     def _alvo(self, cmd):
@@ -220,6 +249,7 @@ class Cerebro(Brain):
         if self._abrindo is not None:
             await asyncio.wait({self._abrindo}, timeout=30)
         maos = ponte().maos = Maos(self, inicio)
+        self.contadas = len(self.transcript)
         texto = f'Spoken request: "{task}"' + (SIMULADO if self.cfg.dry_run else "")
         conversa = asyncio.create_task(self.agente.pede(texto, self.ring.newest().jpeg))
         try:
@@ -248,7 +278,7 @@ class Cerebro(Brain):
 
     async def lote(self, comandos: list[str], passo: int, inicio: float) -> tuple[str, list[bytes]]:
         """Executa as linhas de um agente pelas mesmas travas do Freefall."""
-        antes, falas, self.feedback = len(self.confirmed), len(self.transcript), []
+        antes, self.feedback = len(self.confirmed), []
         if self.interrupted.is_set():
             comandos = []  # planejadas antes de a pessoa mexer: olhar de novo
             await self._retoma(inicio)
@@ -280,7 +310,7 @@ class Cerebro(Brain):
             await self._assenta()
         if self.interrupted.is_set():
             await self._retoma(inicio)
-        partes = [*self.confirmed[antes:], *self.feedback, *(f"The user now says: {f!r}" for f in self.transcript[falas:])]
+        partes = [*self.confirmed[antes:], *self.feedback, *(f"The user now says: {f!r}" for f in self.novas_falas())]
         imagens = [self.ring.newest().jpeg, *(f.jpeg for f in self.extra_images)]
         self.feedback, self.extra_images = [], []
         return "\n".join(partes) or "ok", imagens
@@ -348,5 +378,9 @@ def instala() -> None:
         Agente(espec) if split_spec(espec)[0] in agentes.TIPOS else original(espec, cfg)
     )
     chatgpt.create = chat
+    # Cada pedido começa do zero: a lista de tarefas do Freefall guardava os
+    # pedidos antigos em disco e mandava todos ao modelo a cada pedido novo.
+    lista = freefall.tasks.TaskStore
+    freefall.tasks.TaskStore = lambda path=None, **k: lista(**k)
     freefall.brain.Brain = Cerebro
     cli.asyncio = Laco()

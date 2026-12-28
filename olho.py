@@ -46,7 +46,7 @@ class Alvo:
         return {"role": PAPEIS.get(self.tipo, "group"), "title": self.nome, "secure": self.senha}
 
 
-def _programa(pid: int) -> str:
+def programa(pid: int) -> str:
     k = ctypes.WinDLL("kernel32")
     k.OpenProcess.restype = wintypes.HANDLE
     k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -82,7 +82,7 @@ class Olho:
             " ".join((el.CurrentName or "").split())[:120],
             TIPOS.get(el.CurrentControlType, "outro"),
             bool(el.CurrentIsPassword),
-            _programa(el.CurrentProcessId),
+            programa(el.CurrentProcessId),
             (r.right - r.left) * (r.bottom - r.top) * 4 > m(0) * m(1),
         )
 

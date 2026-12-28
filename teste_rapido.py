@@ -13,10 +13,15 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import agentes
+import anki
+import atalhos
 import confianca
 import juizo
+import leitor
 import rapido
+import uso
 from freefall.commands import parse_line
+from freefall.config import Config
 from olho import Alvo
 
 CTRL = rapido.TECLAS["ctrl direito"]
@@ -52,8 +57,269 @@ class Fala(unittest.TestCase):
             self.assertFalse(juizo.e_pedido(f), f)
 
     def test_conversa_e_frase_pela_metade_nao_viram_pedido(self):
-        for texto, metade, vale in (("Abra o Chrome", False, 1.0), ("Abra o Chrome", True, 0.0), ("Já tô indo", False, 0.0)):
+        for texto, metade, vale in (("Rola a página", False, 1.0), ("Rola a página", True, 0.0), ("Já tô indo", False, 0.0)):
             self.assertEqual(asyncio.run(rapido.dirigida(None, texto, metade))[0], vale, texto)
+
+    def test_portugues_escrito_em_ingles_pelo_reconhecedor(self):
+        self.assertTrue(juizo.e_pedido("Open the calculator."))
+        self.assertFalse(juizo.e_pedido("Open the door."))
+
+
+class Atalhos(unittest.TestCase):
+    """O que é entendido sem IA. Fora disto, o pedido vai para a assinatura."""
+
+    def setUp(self):
+        p = mock.patch.object(atalhos.programas, "lista", {})
+        p.start()
+        self.addCleanup(p.stop)
+        nomes = "Google Chrome|Anki|Calculadora|Conectar Chrome|Desconectar Chrome|Uninstall Zoom|Zoom|Ajuda do Zoom|Obsidian"
+        atalhos.programas.recebe([(n, "id " + n) for n in nomes.split("|")])
+
+    def entende(self, casos, **k):
+        for texto, esperado in casos.items():
+            self.assertEqual(atalhos.entende(texto, **k), esperado, (texto, k))
+
+    def test_anki_com_a_pergunta_na_tela(self):
+        self.entende({
+            "Mostrar resposta.": ("anki", "mostrar"), "Freefall, mostra a resposta, por favor": ("anki", "mostrar"),
+            "Resposta.": ("anki", "mostrar"), "Clique em bom.": ("anki", "bom"), "Bom.": None, "Errei.": None, "Fácil": None,
+            "Lê a pergunta.": ("ler", "pergunta"), "Leia de novo": ("ler", ""), "Desfazer.": ("anki", "desfazer"), "Volta.": ("anki", "desfazer"),
+        }, lado="pergunta", frente=True)  # fmt: skip
+
+    def test_anki_com_a_resposta_na_tela(self):
+        notas = {
+            "Errei.": "errei", "Errado": "errei", "De novo.": "errei", "Clica em de novo": "errei", "Clicar em errei.": "errei",
+            "Clica em Difícil, por favor.": "difícil", "Difícil": "difícil", "Clique em bom.": "bom", "Marca bom": "bom",
+            "Fácil.": "fácil", "Foi fácil": "fácil",
+        }  # fmt: skip
+        self.entende({t: ("anki", n) for t, n in notas.items()}, lado="resposta", frente=True)
+        fora = ("Clica de novo", "Que bom.", "É bom", "O paciente ficou bom", "Muito difícil essa vida", "Não errei", "Tá", "Bom.")
+        self.entende(dict.fromkeys(fora), lado="resposta", frente=True)
+
+    def test_bom_sozinho_so_no_modo_rapido(self):
+        self.entende({"Bom.": ("anki", "bom"), "Bone.": ("anki", "bom"), "Que bom": None}, lado="resposta", frente=True, solto=True)
+        self.entende({"Bone.": None, "Clica em bons.": ("anki", "bom")}, lado="resposta", frente=True)
+
+    def test_anki_atras_de_outra_janela_so_com_o_nome_completo(self):
+        self.entende({"Clica em bom": ("anki", "bom"), "Errei": None, "Repete": None, "Desfazer": None}, lado="resposta")
+        self.entende({"Mostrar resposta": None, "Clica em bom": None, "Lê a pergunta": None})  # sem revisão, vai para a IA
+
+    def test_comandos_do_proprio_freefall(self):
+        self.entende({
+            "Modo rápido.": ("modo", "rápido"), "Desliga o modo rápido": ("modo", "cuidadoso"), "Modo normal": ("modo", "cuidadoso"),
+            "Usar o Cloud.": ("empresa", "claude-code"), "Muda para o ChatGPT": ("empresa", "chatgpt"),
+            "Usa o modelo mais forte": ("modelo", 2), "Modelo rápido": ("modelo", 0), "Liga a leitura": ("leitura", True),
+            "Desliga a leitura.": ("leitura", False), "Aumenta o volume.": ("som", "mais"), "Tira o som": ("som", "mudo"),
+        })  # fmt: skip
+
+    def test_abrir_programa_so_quando_ha_um_com_esse_nome(self):
+        self.entende({
+            "Freefall, abre a calculadora.": ("abrir", ("Calculadora", "id Calculadora")),
+            "Open the Google Chrome.": ("abrir", ("Google Chrome", "id Google Chrome")), "Abre o Zoom": ("abrir", ("Zoom", "id Zoom")),
+            "Open ankey.": ("abrir", ("Anki", "id Anki")), "Abre o obsidiano": ("abrir", ("Obsidian", "id Obsidian")),
+            "Abre a porta.": None, "Abre o Chrome e entra no YouTube": None, "Abre o arquivo da prova": None,
+        })  # fmt: skip
+
+
+class SemIA(unittest.TestCase):
+    """O caminho de cada fala: feita aqui, mandada à assinatura ou ignorada."""
+
+    def setUp(self):
+        self.apertou, self.disse = [], []
+        self.lado = ""
+        self.voz = NS(falando=False, nome="Francisca", soou=False, para=lambda: self.disse.append("parou"),
+                      diz=lambda t: self.disse.append(t) or True)  # fmt: skip
+        self.voz.cobre = lambda inicio: self.voz.soou
+        tela = NS(lado=lambda: self.lado, aperta=lambda b: self.apertou.append(b) or "")
+        for nome, valor in (("voz", self.voz), ("tela_anki", tela), ("real", True), ("cerebro", None), ("rodizio", None), ("chamada_ate", 0.0)):
+            p = mock.patch.object(rapido, nome, valor)
+            p.start()
+            self.addCleanup(p.stop)
+        for nome, valor in (("janela", lambda: 1), ("na_frente", lambda: True), ("desfaz", lambda: "")):
+            p = mock.patch.object(anki, nome, valor)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(rapido.ligeiro.clear)
+        rapido.ligeiro.clear()
+        self.avisos()
+
+    avisos = lambda self: [rapido.avisos.get() for _ in range(rapido.avisos.qsize())]  # noqa: E731
+
+    def test_anki_nao_passa_pela_ia(self):
+        self.lado = "pergunta"
+        self.assertFalse(rapido.para_a_ia("Mostrar resposta."))
+        self.lado = "resposta"
+        self.assertFalse(rapido.para_a_ia("Errei."))
+        self.assertEqual(self.apertou, ["mostrar", "errei"])
+        self.assertIn('diga "desfazer"', self.avisos()[-1][1])
+
+    def test_erro_num_comando_avisa_e_nao_derruba_a_escuta(self):
+        self.lado = "resposta"
+        with mock.patch.object(rapido, "no_anki", side_effect=OSError("travou")), mock.patch("builtins.print"):
+            self.assertEqual(asyncio.run(rapido.dirigida(None, "Errei."))[0], 0.0)
+        self.assertIn("Não consegui", self.avisos()[-1][1])
+
+    def test_simulado_nao_aperta_nada(self):
+        self.lado = "resposta"
+        with mock.patch.object(rapido, "real", False), mock.patch.object(atalhos, "som") as som:
+            self.assertFalse(rapido.para_a_ia("Clica em bom"))
+            self.assertFalse(rapido.para_a_ia("Aumenta o volume"))
+        som.assert_not_called()
+        self.assertEqual(self.apertou, [])
+
+    def test_freefall_sozinho_chama_e_o_proximo_vale(self):
+        """Antes, "Freefall" sozinho ia para a IA como se fosse um pedido."""
+        self.assertEqual(asyncio.run(rapido.dirigida(None, "Freefall."))[0], 0.0)
+        self.assertIn(("fala", "Pode falar."), self.avisos())
+        self.assertTrue(rapido.para_a_ia("Aquela página da semana passada"))
+        self.assertFalse(rapido.para_a_ia("Aquela página da semana passada"), "só o primeiro")
+
+    def test_modo_rapido_aceita_fala_solta(self):
+        solta = "Aquele site de questões lá"
+        self.assertFalse(rapido.para_a_ia(solta))
+        self.assertIn(("ignorado", solta), self.avisos())
+        rapido.para_a_ia("Modo rápido")
+        self.assertTrue(rapido.para_a_ia(solta))
+        self.assertFalse(rapido.para_a_ia("Hum."), "uma palavra solta não é pedido")
+
+    def test_resposta_falada_em_voz_alta_no_anki_nao_vira_pedido(self):
+        rapido.ligeiro.set()
+        self.lado = "pergunta"
+        self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
+        self.assertTrue(rapido.para_a_ia("Pesquisa o critério de Duke no Google"))
+        self.assertTrue(rapido.para_a_ia("Freefall, aquele outro baralho"))
+
+    def test_para_interrompe_a_tarefa_e_nao_vira_pedido(self):
+        rapido.cerebro = NS(task="Abra o Chrome", killswitch=rapido.safety.KillSwitch())
+        self.assertFalse(rapido.para_a_ia("Para."))
+        self.assertTrue(rapido.cerebro.killswitch.stopped)
+
+    def test_pedido_simples_no_fim_da_tarefa_e_feito_aqui(self):
+        novas = ["abre a calculadora"]
+        rapido.cerebro = NS(task="x", killswitch=rapido.safety.KillSwitch(), novas_falas=lambda: novas)
+        with mock.patch.object(atalhos.programas, "lista", {"calculadora": ("Calculadora", "calc")}), mock.patch.object(atalhos, "abre") as abre:
+            self.assertEqual(rapido.sobra(), "")
+            abre.assert_called_once_with(("Calculadora", "calc"))
+            novas[:] = ["agora manda isso pra Ana"]
+            self.assertEqual(rapido.sobra(), "agora manda isso pra Ana")
+
+    def test_a_propria_leitura_nao_vira_pedido(self):
+        self.lado, self.voz.falando, self.voz.soou = "pergunta", True, True
+        self.assertFalse(rapido.para_a_ia("Abra a calculadora e pesquise a dose de adrenalina"))
+        self.assertEqual(rapido.frases_agora(), {})
+        self.assertFalse(rapido.para_a_ia("Para."))
+        self.assertEqual(self.disse, ["parou"])
+        self.assertFalse(rapido.para_a_ia("Mostrar resposta"))
+        self.assertEqual(self.apertou, ["mostrar"])
+
+    def test_leitura_le_cada_cartao_uma_vez_e_nunca_adianta_a_resposta(self):
+        cartoes = {"pergunta": ((False, 7, 0), "Qual a dose?"), "resposta": ((True, 7, 0), "Um miligrama")}
+        with mock.patch.object(anki, "cartao", lambda resposta: cartoes["resposta" if resposta else "pergunta"]), \
+             mock.patch.object(rapido.time, "sleep"):  # fmt: skip
+            self.lado, visto = "pergunta", ()
+            for _ in range(3):
+                visto = rapido.novidade(visto, 1)
+            self.lado = "resposta"
+            for _ in range(3):
+                visto = rapido.novidade(visto, 1)
+            self.assertEqual(self.disse, ["Qual a dose?", "Um miligrama"])
+            # O cartão já trocou, mas os botões na tela ainda são os do anterior.
+            cartoes["resposta"] = ((True, 8, 1), "Resposta do próximo")
+            lados = iter(["resposta", "resposta", "pergunta"])
+            with mock.patch.object(rapido.tela_anki, "lado", lambda: next(lados)):
+                self.assertEqual(rapido.novidade(visto, 1), visto)
+            self.assertNotIn("Resposta do próximo", self.disse)
+            self.lado = ""
+            self.assertEqual(rapido.novidade(visto, 1), ())
+            self.assertEqual(self.disse[-1], "parou")
+
+
+class BotoesDoAnki(unittest.TestCase):
+    PERGUNTA = {"mostrar": "Espaço"}
+    RESPOSTA = {"errei": "1", "difícil": "2", "bom": "3", "fácil": "4"}
+
+    def aperta(self, botao, antes, depois=None, frente=True):
+        """(resultado, teclas entregues ao Anki)"""
+        a, teclas = anki.Anki(), []
+        a.botoes = lambda: (depois or {}) if teclas else antes
+        with mock.patch.multiple(anki, janela=lambda: 5, na_frente=lambda: frente, _tecla=lambda h, vk: teclas.append(vk), ESPERA_S=0.05):
+            return a.aperta(botao), teclas
+
+    def test_nomes_dos_botoes(self):
+        for nome, botao in (("Mostrar resposta 604 + 0 + 43", "mostrar"), ("De novo <\u20681\u2069min(s)", "errei"), ("Difícil <\u20686\u2069min(s)", "difícil"),
+                            ("Bom 5 dias", "bom"), ("Again <1m", "errei"), ("Editar", ""), ("Mais ▼", ""), ("Adicionar", "")):  # fmt: skip
+            self.assertEqual(anki.qual(nome), botao, nome)
+
+    def test_usa_a_tecla_que_o_anki_anuncia(self):
+        self.assertEqual(self.aperta("mostrar", self.PERGUNTA, self.RESPOSTA), ("", [anki.ENTER]))
+        self.assertEqual(self.aperta("bom", self.RESPOSTA, self.PERGUNTA), ("", [ord("3")]))
+        self.assertEqual(self.aperta("errei", {**self.RESPOSTA, "errei": "J"}, self.PERGUNTA), ("", [ord("J")]))
+        self.assertEqual(self.aperta("fácil", self.RESPOSTA), ("", [ord("4")]), "último cartão: a revisão acaba")
+
+    def test_na_duvida_nao_aperta(self):
+        """Enter com a resposta na tela daria a nota "Bom"."""
+        for botao, antes, frente in (("mostrar", self.RESPOSTA, True), ("bom", self.PERGUNTA, True), ("bom", {}, True), ("mostrar", {}, True),
+                                     ("bom", {**self.RESPOSTA, "bom": ""}, True), ("bom", self.RESPOSTA, False)):  # fmt: skip
+            falta, teclas = self.aperta(botao, antes, {}, frente)
+            self.assertTrue(falta and not teclas, (botao, antes, frente))
+
+    def test_avisa_se_a_tela_nao_mudou(self):
+        self.assertEqual(self.aperta("bom", self.RESPOSTA, self.RESPOSTA)[0], "não respondeu")
+
+
+class TextoDoCartao(unittest.TestCase):
+    def test_so_o_que_interessa_ouvir(self):
+        frente = ('<style>.a{color:red}</style><div class="badge x">Residência</div><div>Homem, 62 anos.</div>'
+                  '<div class="prompt-text">Qual a <b>conduta</b>?</div><img src="a.png">[sound:a.mp3]')  # fmt: skip
+        verso = frente + ('<hr id="answer"><div>Eletrocardiograma<br>em 10 min</div><div class="extra-box"><div class="section-label">Extra</div>'
+                          'não ler</div><div class="source-line">Fonte: livro</div>')  # fmt: skip
+        self.assertEqual(anki.texto(frente), "Homem, 62 anos.\nQual a conduta?\n(imagem)")
+        self.assertEqual(anki.texto(verso, True), "Eletrocardiograma\nem 10 min")
+
+    def test_lacunas(self):
+        self.assertEqual(anki.texto('A dose é <span class="cloze">[...]</span> EV.'), "A dose é [...] EV.")
+        verso = 'A dose é <span class="cloze">1 <b>mg</b></span> a cada <span class="cloze">3 a 5 min</span>.'
+        self.assertEqual(anki.texto(verso, True), "1 mg\n3 a 5 min")
+
+    def test_simbolos_viram_palavras(self):
+        for escrito, falado in (
+            ("PA ≥ 140 mmHg", "PA maior ou igual a 140 milímetros de mercúrio"), ("PA > 90", "PA maior que 90"), ("2-4 h", "2 a 4 horas"),
+            ("1 mg/kg", "1 miligramas por quilo"), ("A dose é [...] EV", "A dose é lacuna EV"), ("7 dias → alta", "7 dias, alta"),
+        ):  # fmt: skip
+            self.assertEqual(leitor.pronuncia(escrito), falado)
+
+    def test_texto_longo_vai_em_partes_sem_perder_nada(self):
+        texto = "Primeira frase. " + "palavra " * 80 + "fim? Última."
+        p = leitor.partes(texto)
+        self.assertEqual((p[0], p[-1]), ("Primeira frase.", "Última."))
+        self.assertTrue(all(len(x) <= 221 for x in p))
+        self.assertEqual(" ".join(p).split(), texto.split())
+        self.assertEqual(leitor.partes(" \n ... "), [])
+
+    def test_voz_sabe_quando_o_microfone_pode_ter_ouvido_ela(self):
+        v = leitor.Voz()
+        with mock.patch.object(v, "abre", return_value=True), mock.patch.object(leitor.threading, "Timer"), mock.patch("builtins.print"):
+            self.assertFalse(v.cobre(leitor.time.monotonic()))
+            v.diz("Oi")
+            self.assertTrue(v.cobre(leitor.time.monotonic()))
+            v.recebe({"id": v.id, "comecou": 1})
+            v.recebe({"id": v.id, "acabou": 1})
+            self.assertTrue(v.cobre(leitor.time.monotonic()), "acabou agora mesmo")
+            self.assertFalse(v.cobre(leitor.time.monotonic() + 1))
+            self.assertFalse(v.parada_ha(0), "nem abriu")
+            v.edge = object()
+            self.assertEqual((v.parada_ha(-1), v.parada_ha(300)), (True, False))
+
+
+class Consumo(unittest.TestCase):
+    def test_le_o_que_cada_programa_responde(self):
+        gpt = {"rateLimits": {"planType": "x", "primary": {"usedPercent": 3.2, "windowDurationMins": 300}, "secondary": {"usedPercent": 1, "windowDurationMins": 10080}}}
+        self.assertEqual(str(uso.le_chatgpt(gpt)), "3% em 5 h  ·  1% na semana")
+        claude = "Current session: 23% used · resets 5pm\nCurrent week (all models): 7% used · resets Fri\nCurrent week (Opus): 90% used"
+        self.assertEqual(uso.le_claude(claude), uso.Uso(23, 7))
+        agy = {"command": {"data": {"groups": [{"buckets": [{"id": "gemini-5h", "remaining_fraction": 1.0}, {"id": "gemini-weekly", "remaining_fraction": 0.991}]}]}}}
+        self.assertEqual(uso.le_antigravity(agy), uso.Uso(0, 1))
+        self.assertEqual([uso.le_chatgpt({}), uso.le_claude(""), uso.le_antigravity({})], [uso.Uso()] * 3)
 
 
 class Autorizacao(unittest.TestCase):
@@ -115,7 +381,7 @@ class Popup(unittest.TestCase):
         async def nada():
             pass
 
-        base = dict(task=task, transcript=[], confirmed=[], killswitch=rapido.safety.KillSwitch(), liberado=None, pergunta="",
+        base = dict(task=task, novas_falas=lambda: [], confirmed=[], killswitch=rapido.safety.KillSwitch(), liberado=None, pergunta="",
                     agente=None, aquece=lambda: None, esfria=nada)  # fmt: skip
         return NS(**{**base, **k})
 
@@ -156,14 +422,15 @@ class Popup(unittest.TestCase):
         t.evento(True, CTRL, 0, 2), t.evento(False, CTRL, 0, 4)
         self.assertEqual(len(n), 1)
 
-    def ouve(self, durante):
+    def ouve(self, durante, ligou=None):
         async def nunca(*a):
+            ligou is None or ligou.append(1)
             await asyncio.sleep(60)
 
         b = self.cerebro()
 
         async def roda():
-            t = asyncio.create_task(rapido.voz_continua(None, None, None, b, None))
+            t = asyncio.create_task(rapido.voz_continua(None, Config(), None, b, None))
             await asyncio.sleep(0.1)
             durante()
             return await asyncio.wait_for(t, 1)
@@ -178,9 +445,9 @@ class Popup(unittest.TestCase):
         self.assertIsNone(self.ouve(rapido.trocou.set)[1])
 
     def test_pedido_pendente_nao_precisa_ser_repetido(self):
-        rapido.pendente = "Abra o Chrome"
-        self.assertEqual(self.ouve(lambda: None)[1], "Abra o Chrome")
-        self.assertEqual(rapido.pendente, "")
+        rapido.pendente, ligou = "Abra o Chrome", []
+        self.assertEqual(self.ouve(lambda: None, ligou)[1], "Abra o Chrome")
+        self.assertEqual((rapido.pendente, ligou), ("", [1]), "o microfone fica ligado, para poder mandar parar")
 
     def ciclos(self, *rodadas, ordem=("chatgpt:a", "claude-code:b")):
         """Cada rodada: (erro, ações já feitas). Devolve (motor, pendente) de cada uma."""
@@ -196,7 +463,7 @@ class Popup(unittest.TestCase):
             return 1 if erro else 0
 
         with mock.patch.multiple(rapido.motores, prepara=lambda m: None, le_ordem=lambda: list(ordem), comando_chatgpt=lambda: []), \
-             mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.local_speech, "_run"), \
+             mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.ouvido, "transcreve"), \
              mock.patch.object(rapido.trocou, "wait"), self.assertRaises(KeyboardInterrupt):  # fmt: skip
             rapido.ciclo(True, registro)
         return vistos
@@ -213,13 +480,33 @@ class Popup(unittest.TestCase):
         self.assertEqual(self.ciclos(("x", []), ("x", []))[-1], ("chatgpt:a", ""))
         self.assertIn("erro", [a for a, _ in self.avisos()])
 
-    def test_clique_no_nome_troca_e_lembra(self):
-        rapido.rodizio = rapido.Rodizio(["chatgpt:a", "claude-code:b", "antigravity:c"])
+    def test_escolher_empresa_e_modelo_vale_na_hora_e_fica_guardado(self):
+        rapido.rodizio = rapido.Rodizio(["chatgpt:a", "claude-code:haiku", "antigravity:c"])
         self.addCleanup(setattr, rapido, "rodizio", None)
         with mock.patch.object(rapido.motores, "salva_ordem") as salva:
-            rapido.troca_motor()
-        salva.assert_called_once_with(["claude-code:b", "antigravity:c", "chatgpt:a"])
-        self.assertTrue(rapido.trocou.is_set())
+            rapido.usa_empresa("claude-code")
+            salva.assert_called_once_with(["claude-code:haiku", "antigravity:c", "chatgpt:a"])
+            self.assertTrue(rapido.trocou.is_set())
+            rapido.usa_modelo("claude-code", 2)
+            self.assertEqual(rapido.rodizio.atual, "claude-code:opus")
+            rapido.trocou.clear()
+            rapido.usa_modelo("chatgpt", 1)  # outra empresa: guarda, sem interromper
+            salva.assert_called_with(["claude-code:opus", "antigravity:c", "chatgpt:gpt-6.1-terra"])
+        self.assertFalse(rapido.trocou.is_set())
+
+    def test_modo_rapido_comeca_desligado_e_ajustes_voltam(self):
+        self.assertFalse(rapido.ligeiro.is_set())
+        self.addCleanup(rapido.lendo.clear)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(rapido, "AJUSTES", Path(d) / "a.json"), \
+             mock.patch.object(rapido, "voz", NS(nome="Thalita", abre=lambda: True)):  # fmt: skip
+            rapido.lendo.set()
+            rapido.guarda_ajustes()
+            rapido.voz.nome = "Francisca"
+            rapido.lendo.clear()
+            rapido.le_ajustes()
+            self.assertEqual((rapido.voz.nome, rapido.lendo.is_set()), ("Thalita", True))
+            rapido.AJUSTES.write_text("estragado", "utf-8")
+            rapido.le_ajustes()
 
     def test_explica_por_que_falhou(self):
         for erro, texto in (

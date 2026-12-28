@@ -1,0 +1,235 @@
+"""Aperta os botões do Anki e lê o cartão da tela, sem IA e sem mexer no mouse.
+
+O que está na tela (pergunta ou resposta) vem do recurso que os leitores de
+tela usam (olho.py). A nota vai pelas teclas de atalho do próprio Anki,
+entregues só à janela dele. O texto do cartão vem do complemento AnkiMCP, que
+roda neste computador. Nada sai daqui.
+"""
+import ctypes
+import http.client
+import json
+import re
+import time
+from ctypes import wintypes
+from html.parser import HTMLParser
+
+from olho import Olho, programa
+
+PORTA = 3141  # AnkiMCP, só neste computador
+ESPERA_S = 1.5  # para o cartão virar ou trocar depois da tecla
+ENTER = 0x0D  # mostra a resposta mesmo com o cursor num campo de digitar a resposta
+DESCRICAO = 30159  # onde o Windows guarda a dica do botão: "Tecla de atalho: 3"
+BOTOES = {
+    "mostrar": ("mostrar resposta", "show answer"),
+    "errei": ("de novo", "errei", "again"),
+    "difícil": ("difícil", "hard"),
+    "bom": ("bom", "good"),
+    "fácil": ("fácil", "easy"),
+}
+NOTAS = ("errei", "difícil", "bom", "fácil")
+_u32 = ctypes.WinDLL("user32")
+_u32.GetForegroundWindow.restype = wintypes.HWND
+_u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, wintypes.LPDWORD]
+_u32.IsWindowVisible.argtypes = [wintypes.HWND]
+_u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_u32.VkKeyScanW.argtypes = [wintypes.WCHAR]
+
+
+def _e_anki(h) -> bool:
+    """É a janela principal do Anki ("Perfil - Anki")?"""
+    titulo, pid = ctypes.create_unicode_buffer(300), wintypes.DWORD()
+    _u32.GetWindowTextW(h, titulo, 300)
+    if not titulo.value.endswith(" - Anki"):
+        return False
+    _u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    return programa(pid.value) == "anki.exe"
+
+
+def janela() -> int:
+    """A janela do Anki, mesmo atrás de outras. 0 se não houver."""
+    achada = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def ve(h, _):
+        if _u32.IsWindowVisible(h) and _e_anki(h):
+            achada.append(h)
+        return not achada
+
+    _u32.EnumWindows(ve, 0)
+    return achada[0] if achada else 0
+
+
+def na_frente() -> bool:
+    h = _u32.GetForegroundWindow()
+    return bool(h) and _e_anki(h)
+
+
+def qual(nome: str) -> str:
+    """ "Mostrar resposta 604 + 0 + 43" -> mostrar; "De novo <1min(s)" -> errei."""
+    palavras = re.sub(r"[^\w\s]", " ", nome.lower())
+    for botao, nomes in BOTOES.items():
+        if any(re.search(rf"\b{n}\b", palavras) for n in nomes):
+            return botao
+    return ""
+
+
+def _tecla(h: int, vk: int) -> None:
+    """Entrega a tecla à janela `h`, e a nenhuma outra."""
+    varredura = _u32.MapVirtualKeyW(vk, 0) << 16
+    _u32.PostMessageW(h, 0x100, vk, varredura | 1)
+    _u32.PostMessageW(h, 0x101, vk, varredura | 0xC0000001)
+
+
+class Anki:
+    def __init__(self, olho: Olho | None = None):
+        self._olho = olho
+
+    @property
+    def olho(self) -> Olho:
+        self._olho = self._olho or Olho()
+        return self._olho
+
+    def _botoes(self) -> dict[str, str]:
+        """Os botões da revisão na tela, cada um com a tecla que a dica dele
+        anuncia: a pessoa pode ter trocado as teclas nas preferências."""
+        if not (h := janela()):
+            return {}
+        uia, achados = self.olho.uia, {}
+        lista = uia.ElementFromHandle(h).FindAll(4, uia.CreatePropertyCondition(30003, 50000))  # só botões
+        for el in (lista.GetElement(i) for i in range(lista.Length)):
+            if botao := qual(el.CurrentName or ""):
+                achados[botao] = re.sub(r"\W", "", str(el.GetCurrentPropertyValue(DESCRICAO)).rpartition(":")[2])
+        return achados
+
+    def botoes(self) -> dict[str, str]:
+        try:
+            return self.olho.fila.submit(self._botoes).result(2)
+        except Exception as erro:  # o Anki travou ou fechou no meio
+            print(f"Anki: {erro!r}")
+            return {}
+
+    def lado(self) -> str:
+        """ "pergunta", "resposta" ou "" quando não há revisão na tela."""
+        return _lado(self.botoes())
+
+    def aperta(self, botao: str) -> str:
+        """Mostra a resposta, dá a nota ou desfaz. Devolve o que impediu, ou ""."""
+        botoes = self.botoes()
+        antes = _lado(botoes)
+        if not antes:
+            return "não há cartão na tela"
+        if not na_frente():
+            return 'está atrás de outra janela. Diga "abre o Anki"'
+        if botao == "mostrar" and antes == "resposta":
+            return "a resposta já está na tela"
+        if botao in NOTAS and antes == "pergunta":
+            return 'diga "mostrar resposta" antes da nota'
+        tecla = botoes.get(botao, "")
+        if botao in NOTAS and len(tecla) != 1:
+            return "não achei a tecla dessa nota"
+        _tecla(janela(), ENTER if botao == "mostrar" else _u32.VkKeyScanW(tecla) & 0xFF)
+        fim = time.monotonic() + ESPERA_S
+        while time.monotonic() < fim:
+            if self.lado() != antes:
+                return ""
+            time.sleep(0.02)
+        return "não respondeu"
+
+
+def _lado(botoes: dict[str, str]) -> str:
+    return "pergunta" if "mostrar" in botoes else "resposta" if "errei" in botoes else ""
+
+
+# --------------------------------------------------------- complemento AnkiMCP
+def chama(ferramenta: str, **args) -> dict:
+    """Pede algo ao AnkiMCP. {} se ele não responder."""
+    corpo = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": ferramenta, "arguments": args}}
+    c = http.client.HTTPConnection("127.0.0.1", PORTA, timeout=3)
+    try:
+        c.request("POST", "/", json.dumps(corpo), {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+        bruto = c.getresponse().read(4 << 20).decode("utf-8", "replace")
+        dados = [li[5:] for li in bruto.splitlines() if li.startswith("data:")]
+        r = json.loads(dados[-1] if dados else bruto)["result"]
+        return {} if r.get("isError") else r.get("structuredContent") or json.loads(r["content"][0]["text"])
+    except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError):
+        return {}
+    finally:
+        c.close()
+
+
+def desfaz() -> str:
+    """Desfaz a última nota. Devolve o que impediu, ou ""."""
+    r = chama("gui_undo")
+    return "" if r.get("undone") else "nada para desfazer" if r else "o complemento AnkiMCP não respondeu"
+
+
+# ------------------------------------------------------------- texto do cartão
+class _Texto(HTMLParser):
+    """Só o que interessa ouvir: sem estilo, etiqueta, extra e fonte."""
+
+    PULA = {"badge", "extra-box", "source-line", "section-label", "extra", "tags", "hint"}
+    BLOCO = {"div", "p", "br", "li", "tr", "h1", "h2", "h3", "h4", "ul", "ol", "table"}
+    SEM_FIM = {"br", "img", "hr", "input", "meta", "link", "wbr", "source"}
+
+    def __init__(self):
+        super().__init__()
+        self.partes, self.lacunas, self.pilha, self.fora, self.na_lacuna = [], [], [], 0, 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = set((a.get("class") or "").split())
+        if tag == "hr" and a.get("id") == "answer":
+            self.partes, self.lacunas = [], []  # daqui para baixo é a resposta
+        elif tag == "img" and not self.fora:
+            self.partes.append(" (imagem) ")
+        elif tag in self.BLOCO and not self.fora:
+            self.partes.append("\n")
+        if tag in self.SEM_FIM:
+            return
+        pula, lacuna = tag in ("style", "script") or bool(classes & self.PULA), "cloze" in classes
+        self.pilha.append((tag, pula, lacuna))
+        self.fora += pula
+        self.na_lacuna += lacuna
+        if lacuna:
+            self.lacunas.append("")
+
+    def handle_endtag(self, tag):
+        while self.pilha and any(t == tag for t, *_ in self.pilha):
+            t, pula, lacuna = self.pilha.pop()
+            self.fora -= pula
+            self.na_lacuna -= lacuna
+            if t == tag:
+                break
+        if tag in self.BLOCO and not self.fora:
+            self.partes.append("\n")
+
+    def handle_data(self, dados):
+        if not self.fora:
+            self.partes.append(dados)
+            if self.na_lacuna:
+                self.lacunas[-1] += dados
+
+
+def texto(html: str, resposta: bool = False) -> str:
+    """O texto a ser lido. Na resposta de um cartão de lacunas, só as lacunas."""
+    html = re.sub(r"\[(?:sound|anki:play)[^\]]*\]", " ", html)
+    p = _Texto()
+    p.feed(html)
+    p.close()
+    if resposta and p.lacunas and 'id="answer"' not in html and "id=answer" not in html:
+        linhas = p.lacunas
+    else:
+        linhas = "".join(p.partes).split("\n")
+    linhas = [" ".join(li.split()) for li in linhas]
+    return "\n".join(li for li in linhas if li)
+
+
+def cartao(resposta: bool = False) -> tuple[tuple, str]:
+    """(marca, texto) do cartão na tela. A marca muda a cada cartão ou nota."""
+    d = chama("gui_current_card", include_answer=resposta)
+    info = d.get("cardInfo") or {}
+    if d.get("advancing") or not info:
+        return (), ""
+    lido = texto(info.get("answer" if resposta else "question") or "", resposta)
+    return (resposta, info.get("cardId"), d.get("answered_count")), lido
