@@ -14,6 +14,7 @@ import secrets
 import socket
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,14 +68,16 @@ ABRIR = (
 ANKI = (
     'Anki (flashcards) is in front, and the user studies aloud. A grade ("nota") there is one of its buttons, never a score: '
     '"De novo" (wrong), "Difícil" (right with effort or incomplete), "Bom" (right), "Fácil". When the user asks you to grade, or has a rule '
-    "that says so, compare what they said with the answer on screen and press the button; the next card then shows up by itself. Leave that next card alone."
+    "that says so, compare what they said with the answer on screen and press the button; the next card then shows up by itself. Leave that next card alone. "
+    'If, in any wording, they ask you to grade or correct the answers they are going to speak, that is a standing rule for later: touch nothing on the '
+    'screen and reply with one short sentence that starts with "Combinado".'
 )
 
 
 # O modelo mais rápido tomou a própria regra por uma resposta e avaliou o cartão.
 REGRA = (
     'The new request is probably a standing rule for later ("when I answer, ..."), not something to do now. If so, touch nothing on the '
-    "screen, even if a card or button is waiting: only confirm the rule in one short sentence and stop."
+    'screen, even if a card or button is waiting: only confirm the rule in one short sentence that starts with "Combinado" and stop.'
 )
 
 
@@ -149,6 +152,7 @@ class Agente:
         self.pasta = PASTA / type(self).pasta
         self.proc = None
         self.erros: list[str] = []
+        self.vivo = time.monotonic()  # quando deu o último sinal
 
     def comando(self) -> tuple[list[str], dict]:
         raise NotImplementedError
@@ -156,7 +160,7 @@ class Agente:
     async def _prepara(self) -> None:
         """Conversa inicial com o programa, se houver."""
 
-    async def _pede(self, texto: str, jpeg: bytes) -> Fim:
+    async def _pede(self, texto: str, jpeg: bytes | None) -> Fim:
         raise NotImplementedError
 
     async def abre(self) -> None:
@@ -176,6 +180,7 @@ class Agente:
             self.erros = [*self.erros[-4:], linha.decode("utf-8", "replace").strip()]
 
     async def _manda(self, dados: dict) -> None:
+        self.vivo = time.monotonic()
         self.proc.stdin.write((json.dumps(dados) + "\n").encode())
         await self.proc.stdin.drain()
 
@@ -185,10 +190,12 @@ class Agente:
                 evento = json.loads(linha)
             except ValueError:
                 continue
+            self.vivo = time.monotonic()
             self.ao_receber(evento)
             yield evento
 
-    async def pede(self, texto: str, jpeg: bytes) -> Fim:
+    async def pede(self, texto: str, jpeg: bytes | None) -> Fim:
+        """`jpeg` None: uma pergunta só de texto, sem a tela."""
         try:
             await self.abre()
             return await self._pede(texto, jpeg)
@@ -221,8 +228,10 @@ class Claude(Agente):
         return argv, {"FREEFALL_PONTE": self.ponte.senha}
 
     async def _pede(self, texto, jpeg):
-        imagem = {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}
-        conteudo = [{"type": "image", "source": imagem}, {"type": "text", "text": texto}]
+        conteudo = [{"type": "text", "text": texto}]
+        if jpeg:
+            imagem = {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}
+            conteudo.insert(0, {"type": "image", "source": imagem})
         await self._manda({"type": "user", "message": {"role": "user", "content": conteudo}})
         async for e in self._eventos():
             if e.get("type") == "result":
@@ -276,10 +285,13 @@ class Antigravity(Agente):
         raise RuntimeError("o Antigravity fechou sem responder")
 
     async def _pede(self, texto, jpeg):
-        imagem = {"type": "image", "data": base64.b64encode(jpeg).decode(), "mimeType": "image/jpeg"}
-        olhar = "The result of a tool gives its screenshot as a file path: open it with view_file when you need to see it."
-        pedido = {"type": "text", "text": f"{instrucoes(self.grade)}\n{olhar}\n\n{texto}"}
-        r = await self._chama("session/prompt", {"sessionId": self.sessao, "prompt": [imagem, pedido]})
+        pedido = [{"type": "text", "text": texto}]
+        if jpeg:
+            olhar = "The result of a tool gives its screenshot as a file path: open it with view_file when you need to see it."
+            pedido = [{"type": "image", "data": base64.b64encode(jpeg).decode(), "mimeType": "image/jpeg"},
+                      {"type": "text", "text": f"{instrucoes(self.grade)}\n{olhar}\n\n{texto}"}]  # fmt: skip
+        self.fala.clear()
+        r = await self._chama("session/prompt", {"sessionId": self.sessao, "prompt": pedido})
         certo = r.get("stopReason") == "end_turn"
         return Fim(certo, "".join(self.fala).strip() if certo else str(r.get("stopReason")))
 

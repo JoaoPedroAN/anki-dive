@@ -21,6 +21,7 @@ from comtypes import COMError
 import agentes
 import anki
 import atalhos
+import avalia
 import comandos
 import confianca
 import janelas
@@ -28,6 +29,7 @@ import juizo
 import leitor
 import microfone
 import rapido
+import termos
 import uso
 from freefall.commands import parse_line
 from freefall.config import Config
@@ -41,6 +43,14 @@ def _proibido(*a, **k):
 # Os testes nunca abrem, digitam, clicam nem mexem em janela de verdade.
 janelas.WindowsBackend = janelas.os.startfile = janelas.abre_no_explorador = janelas.atalhos.abre = _proibido
 janelas.traz = janelas._u32.PostMessageW = janelas._u32.ShowWindow = janelas._u32.keybd_event = _proibido
+
+
+def _sem_anki(*a, **k):
+    raise OSError("sem Anki nos testes")
+
+
+# Nem veem o Anki da pessoa, que pode estar aberto numa revisão de verdade.
+anki._u32.PostMessageW, anki.chama, anki.janela, anki.na_frente = _proibido, _sem_anki, lambda: 0, lambda: False
 
 CTRL, CTRL_DIREITO, ALT_GR, LETRA_C, DELETE = 0xA2, 0xA3, 0xA5, 0x43, 0x2E  # o notebook da pessoa só tem o Ctrl esquerdo
 MOVE, CLICA, SOLTA, RODA = 0x200, 0x201, 0x202, 0x20A
@@ -446,14 +456,14 @@ class SemIA(unittest.TestCase):
     def setUp(self):
         self.apertou, self.disse = [], []
         self.lado = ""
-        self.voz = NS(falando=False, nome="Francisca", soou=False, para=lambda: self.disse.append("parou"),
+        self.voz = NS(falando=False, nome="Francisca", soou=False, texto="", para=lambda: self.voz.falando and self.disse.append("parou"),
                       diz=lambda t: self.disse.append(t) or True)  # fmt: skip
         self.voz.cobre = lambda inicio: self.voz.soou
         tela = NS(lado=lambda: self.lado, aperta=lambda b: self.apertou.append(b) or "")
         self.feitas, self.deu = [], True  # o que faria no computador, e se daria certo
         no_computador = lambda *a: self.feitas.append(a) or ("Feito" if self.deu else "")  # noqa: E731
         for nome, valor in (("voz", self.voz), ("tela_anki", tela), ("real", True), ("cerebro", None), ("rodizio", None), ("chamada_ate", 0.0),
-                            ("no_computador", no_computador)):  # fmt: skip
+                            ("no_computador", no_computador), ("nota_em", 0.0)):  # fmt: skip
             p = mock.patch.object(rapido, nome, valor)
             p.start()
             self.addCleanup(p.stop)
@@ -539,6 +549,104 @@ class SemIA(unittest.TestCase):
         rapido.para_a_ia("Esquece tudo")
         self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
 
+    def espera(self, **casos):
+        """Quantos segundos de silêncio encerram cada fala, com um cartão cuja resposta é "Ceftriaxona + azitromicina"."""
+        with mock.patch.object(anki, "dois_lados", lambda: ((1, 0), "Qual o antibiótico?", "Ceftriaxona + azitromicina")):
+            for segundos, falas in casos.items():
+                for fala in frases(falas):
+                    self.assertEqual(rapido.paciencia(fala), {"ja": 0.0, "breve": 0.5, "pedido": 1.0, "metade": 3.0}[segundos], fala)
+
+    def test_quem_para_no_meio_da_resposta_tem_tempo_de_lembrar(self):
+        """Fechar sempre em 0,5 s cortava 1 em cada 5 respostas."""
+        self.lado = "pergunta"
+        rapido.muda_modo("total")
+        rapido.conversa.anota("Quando eu responder, mostra a resposta e dá a nota", "Combinado")
+        self.espera(
+            ja="Mostrar resposta.|Ceftriaxona, pronto.|Só ceftriaxona. É isso.|Ceftriaxona. Pode corrigir.|Freefall.|Modo rápido",
+            breve="Ceftriaxona e azitromicina.|Ceftriaxona mais azitromicina|Abre o YouTube",
+            metade="Ceftriaxona e...|Ceftriaxona e.|Menor que...|Ceftriaxona,|Hum...|Deixa eu pensar.|É... peraí",
+            pedido="Ceftriaxona.|Menor que sete.|Não sei.|Doença de Graves|Repetir a dose em cinco minutos|Freefall, explica esse cartão|Eu falei ceftriaxona",
+        )
+        self.lado = "resposta"
+        self.espera(ja="Errei.|Bom", pedido="Quase acertei essa")
+        self.assertEqual({t for t, _ in self.avisos()} - {"fala"}, {"ouvi"}, "mostra o que ouviu até aqui")
+
+    def test_pedido_espera_um_pouco_e_conversa_nao(self):
+        self.espera(ja="Nova aba|Aumenta o volume|Rola a página para baixo", breve="Abre o YouTube|Ontem eu fui ao cinema.|...", pedido="Manda mensagem pra Ana no WhatsApp",
+                    metade="Manda mensagem pra Ana no WhatsApp dizendo que")  # fmt: skip
+        self.assertEqual([t for t, _ in self.avisos()], ["ouvi", "ouvi"], "a conversa em volta não aparece")
+        rapido.cerebro = NS(task="Abra o Chrome", killswitch=rapido.safety.KillSwitch())
+        self.espera(ja="Para.")
+        self.voz.falando, rapido.cerebro = True, None
+        self.espera(ja="Para.")
+        with mock.patch.object(rapido, "paciencia", side_effect=OSError("travou")), mock.patch("builtins.print"):
+            self.assertEqual(rapido.espera("Oi"), 1.0, "um erro não prende a escuta")
+
+    def test_pronto_e_hum_nao_viram_resposta(self):
+        self.lado = "pergunta"
+        rapido.muda_modo("total")
+        rapido.conversa.anota("Quando eu responder, mostra a resposta e dá a nota", "Combinado")
+        for fala in ("Pronto.", "É isso aí.", "Hum...", "Deixa eu ver."):
+            self.assertFalse(rapido.para_a_ia(fala), fala)
+        self.assertTrue(rapido.para_a_ia("Ceftriaxona, pronto."))
+
+    def test_pedir_a_correcao_vira_combinado_dito_de_qualquer_jeito(self):
+        """O defeito de 28/12/2026: a pessoa pediu três vezes, a IA disse "pode responder"
+        e as respostas foram todas ignoradas. Só "quando eu X, faça Y" era reconhecido."""
+        self.lado = "pergunta"
+        rapido.muda_modo("total")
+        for pedido in frases("Vamos estudar no Anki e você vai corrigir as respostas quando eu falar.|Você vai ouvir o Anki, corrigir e classificar as respostas."
+                             "|Avalie as minhas respostas e marque no Anki.|Eu respondo e você corrige.|Vou responder em voz alta, me dá a nota de cada um."
+                             "|Eu falo a resposta e você marca se eu acertei.|Vamos fazer os flashcards, eu falo e você avalia.|Me avalia enquanto eu respondo."
+                             "|Corrija as respostas que eu falar.|Confere as minhas respostas.|Avalie as respostas e classifique no Anki.|Dá nota para as minhas respostas."):  # fmt: skip
+            rapido.conversa.esquece()
+            self.assertFalse(rapido.para_a_ia("Ceftriaxona."), "sem combinado, não")
+            self.assertTrue(rapido.para_a_ia(pedido), pedido)
+            rapido.conversa.anota(pedido, "ok")
+            self.assertTrue(avalia.combinado(), pedido)
+            self.assertTrue(rapido.para_a_ia("Ceftriaxona."), pedido)
+
+    def test_resposta_que_fala_em_corrigir_ou_avaliar_nao_e_combinado(self):
+        for fala in frases("Corrigir a hipocalemia antes da insulina|Avaliar a resposta ao tratamento em 48 horas|Avaliar as respostas motora, verbal e ocular|Dá a nota"
+                           "|Vamos fazer uma tomografia e avaliar|Você corrige o potássio primeiro|Eu respondo doença de Graves|Classifica em leve, moderada ou grave"
+                           "|Vou fazer adrenalina e avaliar o ritmo|Corrige esse texto|Avalia esse cartão|Eu falei certo, por que marcou errei?|Vou dizer tamponamento cardíaco"):  # fmt: skip
+            self.assertFalse(rapido.e_combinado(fala), fala)
+
+    def test_regra_que_so_a_ia_reconheceu_tambem_vale(self):
+        self.addCleanup(rapido.conversa.esquece)
+        rapido.conversa.anota("Faz de conta que é uma prova oral dos meus cartões", "Combinado, pode responder.")
+        self.assertEqual(len(rapido.conversa.combinados()), 1)
+        rapido.conversa.anota("Abre o bloco de notas", "Abri o Bloco de Notas.")
+        rapido.conversa.anota("Valeu", "Combinado!")
+        self.assertEqual(len(rapido.conversa.combinados()), 1)
+
+    def test_resposta_sem_nota_diz_o_que_falta(self):
+        self.lado = "pergunta"
+        for modo, combinou in (("total", False), ("cuidadoso", True)):
+            rapido.muda_modo(modo)
+            if combinou:
+                rapido.conversa.anota("Avalia as minhas respostas", "Combinado")
+            self.avisos()
+            self.assertFalse(rapido.para_a_ia("Ceftriaxona."))
+            self.assertEqual(self.avisos(), [("sem nota", "Ceftriaxona.")])
+        self.lado = ""
+        rapido.para_a_ia("Ontem eu fui ao cinema")
+        self.assertEqual([t for t, _ in self.avisos()], ["ignorado"])
+
+    def test_o_fim_de_uma_resposta_nao_vale_para_o_cartao_seguinte(self):
+        self.lado = "resposta"
+        rapido.muda_modo("total")
+        rapido.conversa.anota("Quando eu responder, mostra a resposta e dá a nota", "Combinado")
+        rapido.para_a_ia("Errei.")
+        self.lado = "pergunta"
+        self.avisos()
+        with mock.patch.object(microfone, "desde", lambda: rapido.nota_em - 1):
+            self.assertFalse(rapido.para_a_ia("e azitromicina"))
+            self.assertIn('diga "desfazer"', self.avisos()[-1][1])
+            self.assertFalse(rapido.para_a_ia("Desfazer"), "o comando continua valendo")
+        with mock.patch.object(microfone, "desde", lambda: rapido.nota_em + 2):
+            self.assertTrue(rapido.para_a_ia("Doença de Graves"))
+
     def test_comando_simples_e_feito_sem_ia(self):
         for texto in ("Nova aba", "Rola a página para baixo", "Abre o YouTube", "Pesquisa sepse no PubMed", "Clica em Entrar", "Fecha a janela"):
             self.assertFalse(rapido.para_a_ia(texto), texto)
@@ -601,6 +709,8 @@ class SemIA(unittest.TestCase):
 
     def test_a_propria_leitura_nao_vira_pedido(self):
         self.lado, self.voz.falando, self.voz.soou = "pergunta", True, True
+        self.assertFalse(rapido.para_a_ia("Abra a calculadora"), "não se sabe o que a voz lia")
+        self.voz.texto = "Abra a calculadora, pesquise a dose de adrenalina e abra uma nova aba"
         self.assertFalse(rapido.para_a_ia("Abra a calculadora e pesquise a dose de adrenalina"))
         self.assertFalse(rapido.para_a_ia("Nova aba"))
         self.assertEqual(self.feitas, [], "pode ser o próprio computador lendo")
@@ -608,6 +718,32 @@ class SemIA(unittest.TestCase):
         self.assertEqual(self.disse, ["parou"])
         self.assertFalse(rapido.para_a_ia("Mostrar resposta"))
         self.assertEqual(self.apertou, ["mostrar"])
+
+    def test_quem_responde_por_cima_da_leitura_e_ouvido(self):
+        """Com a leitura ligada, tudo o que era dito enquanto a voz lia se perdia, sem aviso."""
+        rapido.muda_modo("total")
+        rapido.conversa.anota("Quando eu responder, mostra a resposta e dá a nota", "Combinado")
+        self.voz.texto = "Qual o antibiótico da pneumonia comunitária em enfermaria?"
+        for dito, volume, e_ela in (
+            ("Ceftriaxona e azitromicina.", -17, True), ("Doença de Graves.", -24, True),
+            ("Qual o antibiótico da pneumonia comunitária em enfermaria?", -17, False), ("Antibiótico da pneumonia comunitária", -20, False),
+            ("Cual antibiótico da peneumonia comunitaria em infermaria", -20, False), ("Obrigado.", -41, False), ("Hum.", -17, False),
+        ):  # fmt: skip
+            self.lado, self.voz.falando, self.voz.soou, self.disse[:] = "pergunta", True, True, []
+            with mock.patch.object(microfone, "volume", lambda: volume):
+                self.assertEqual(rapido.para_a_ia(dito), e_ela, dito)
+            self.assertEqual(self.disse, ["parou"] if e_ela else [], "e a voz se cala para ela responder")
+        with mock.patch.object(microfone, "limpa", lambda: 0.6):
+            self.assertTrue(rapido.para_a_ia("Pneumonia comunitária."), "repete a pergunta, mas foi dito depois de a voz acabar")
+
+    def test_reagir_a_resposta_certa_nao_e_continuar_respondendo(self):
+        self.lado = "resposta"
+        rapido.muda_modo("total")
+        rapido.conversa.anota("Quando eu responder, mostra a resposta e dá a nota", "Combinado")
+        with mock.patch.object(avalia, "corrigindo", (7, 0)):
+            for reacao in frases("Ah, é mesmo.|Putz, esqueci disso.|Entendi.|Ok, pode passar.|Verdade"):
+                self.assertFalse(rapido.para_a_ia(reacao), reacao)
+            self.assertTrue(rapido.para_a_ia("E azitromicina também."))
 
     def test_leitura_le_cada_cartao_uma_vez_e_nunca_adianta_a_resposta(self):
         cartoes = {"pergunta": ((False, 7, 0), "Qual a dose?"), "resposta": ((True, 7, 0), "Um miligrama")}
@@ -620,6 +756,9 @@ class SemIA(unittest.TestCase):
             for _ in range(3):
                 visto = rapido.novidade(visto, 1)
             self.assertEqual(self.disse, ["Qual a dose?", "Um miligrama"])
+            with mock.patch.object(avalia, "corrigindo", (7, 0)):
+                self.assertEqual(rapido.novidade((False, 7, 0), 1), (True, 7, 0))
+            self.assertEqual(len(self.disse), 2, "quem corrige é que lê a resposta, e só para quem errou")
             # O cartão já trocou, mas os botões na tela ainda são os do anterior.
             cartoes["resposta"] = ((True, 8, 1), "Resposta do próximo")
             lados = iter(["resposta", "resposta", "pergunta"])
@@ -627,6 +766,7 @@ class SemIA(unittest.TestCase):
                 self.assertEqual(rapido.novidade(visto, 1), visto)
             self.assertNotIn("Resposta do próximo", self.disse)
             self.lado = ""
+            self.voz.falando = True
             self.assertEqual(rapido.novidade(visto, 1), ())
             self.assertEqual(self.disse[-1], "parou")
 
@@ -664,6 +804,76 @@ class BotoesDoAnki(unittest.TestCase):
         self.assertEqual(self.aperta("bom", self.RESPOSTA, self.RESPOSTA)[0], "não respondeu")
 
 
+class NotaDoCartao(unittest.TestCase):
+    """O que é decidido neste computador, antes e depois de a IA dar a nota."""
+
+    def test_so_vale_para_regra_que_cabe_em_uma_ida(self):
+        self.addCleanup(rapido.conversa.esquece)
+        for regra, cabe in (("Quando eu responder, mostra a resposta e dá a nota", True), ("Sempre que eu falar a resposta, você avalia", True),
+                            ("Quando eu responder, clica em bom ou errei", True), ("Quando eu responder, dá a nota e anota no Word", False),
+                            ("Quando eu terminar um cartão, me fala uma curiosidade", False)):  # fmt: skip
+            rapido.conversa.esquece()
+            rapido.conversa.anota(regra, "Combinado")
+            self.assertEqual(bool(avalia.combinado()), cabe, regra)
+
+    def test_resposta_ou_conversa_com_a_ia(self):
+        for texto in frases("Ceftriaxona e azitromicina.|Abrir a via aérea.|Repetir a dose em 5 minutos|Suspender a heparina|Não sei.|Você faz adrenalina"):
+            self.assertTrue(avalia.e_resposta(texto), texto)
+        for texto in frases("Freefall, abre o Google|Eu falei certo|Moço, não foi isso|Explica esse cartão|Abre a janela do navegador|Quando eu errar, dá a nota"):
+            self.assertFalse(avalia.e_resposta(texto), texto)
+
+    def test_ja_disse_tudo(self):
+        for dito, certa, tudo in (
+            ("Ceftriaxona e azitromicina.", "Ceftriaxona + azitromicina", True), ("Ceftriaxona.", "Ceftriaxona + azitromicina", False),
+            ("Menor que sete.", "< 7 g/dL", True), ("Menor que", "< 7 g/dL", False), ("Hiperglicemia, acidose e cetonúria", "Hiperglicemia, acidose e cetonemia/cetonúria", True),
+            ("Doença de Graves", "Doença de Graves (bócio difuso tóxico)", True), ("1 miligrama a cada 3 a 5 minutos", "1 mg a cada 3-5 min", True), ("Não sei", "", False),
+        ):  # fmt: skip
+            self.assertEqual(avalia.cobre(dito, certa), tudo, dito)
+
+    def test_igual_a_do_cartao_na_menor_diferenca_quem_decide_e_a_ia(self):
+        for dito, certa, igual in (
+            ("Ceftriaxona e azitromicina.", "Ceftriaxona + azitromicina", True), ("A doença de Graves", "Doença de Graves", True), ("Quatro a seis horas", "4-6 h", True),
+            ("Azitromicina e ceftriaxona", "Ceftriaxona + azitromicina", False), ("Ceftriaxona ou azitromicina", "Ceftriaxona e azitromicina", False),
+            ("Com febre", "Sem febre", False), ("Hipernatremia", "Hiponatremia", False), ("Não é doença de Graves", "Doença de Graves", False),
+            ("Menor que sete", "> 7", False), ("Até quatro horas", "4 horas", False), ("", "", False),
+        ):  # fmt: skip
+            self.assertEqual(avalia.igual(dito, certa), igual, (dito, certa))
+
+    def test_le_a_nota_da_ia(self):
+        for texto, esperado in (
+            ('NOTA: "Difícil"\nFRASE: Faltou a azitromicina.', ("difícil", "Faltou a azitromicina.")), ("**NOTA:** De novo\n**FRASE:** Era o contrário.", ("errei", "Era o contrário.")),
+            ("NOTA: nenhuma\nFRASE: ok", ("nenhuma", "ok")), ("NOTA: tela", ("tela", "")), ("Nota: Facil", ("fácil", "")), ("Não sei avaliar.", ("", "")), ("NOTA: 7", ("", "")),
+        ):  # fmt: skip
+            self.assertEqual(avalia.le(texto), esperado, texto)
+
+
+class Termos(unittest.TestCase):
+    def test_conserta_a_grafia_do_que_foi_ouvido_certo(self):
+        for ouvido, certo in (
+            ("Septriaxona e azitromicina.", "Ceftriaxona e azitromicina."), ("Aloperidol.", "Haloperidol."), ("Segundo grau, MOBITS 2.", "Segundo grau, Mobitz 2."),
+            ("E cita a Loprão por seis meses.", "Escitalopram por seis meses."), ("Sertralina e cita a Loprão.", "Sertralina e citalopram."),
+            ("Pesquisa hipzarritmia no PubMed", "Pesquisa hipsarritmia no PubMed"), ("Estenose do pyloro", "Estenose do piloro"),
+        ):  # fmt: skip
+            self.assertEqual(termos.corrige(ouvido), certo)
+
+    def test_nunca_troca_o_que_a_pessoa_pode_ter_dito(self):
+        """Hiper por hipo seria corrigir a resposta dela. Palavra que existe, nome e programa também ficam."""
+        for texto in frases("Hipernatremia.|Hipenatremia grave.|Hipoplotassemia.|Hipapotasmia|Metformina ou glibenclamida|Abre o Google Chrome e o Reddit|Manda mensagem para a Raíssa e o Wesley"
+                            "|Click on good.|Mostrar resposta.|Ele tomou o remédio ontem à noite.|"):  # fmt: skip
+            self.assertEqual(termos.corrige(texto), texto)
+
+    def test_nenhum_termo_da_lista_vira_outro(self):
+        lista = termos.carrega()
+        trocadas = [(p, lista.acha(p)[0]) for p in lista.certas if lista.acha(p)[0].lower() not in (p, "") and termos.som(lista.acha(p)[0]) != termos.som(p)]
+        self.assertEqual(trocadas, [])
+
+    def test_sem_o_corretor_do_windows_o_texto_passa_como_veio(self):
+        with mock.patch.object(termos, "_corretor", [None]):
+            self.assertEqual(termos.corrige("Septriaxona"), "Septriaxona")
+        with mock.patch.object(termos, "desconhecidas", side_effect=OSError("sem corretor")), mock.patch("builtins.print"):
+            self.assertEqual(rapido.ouvido.grafia("Septriaxona"), "Septriaxona")
+
+
 class TextoDoCartao(unittest.TestCase):
     def test_so_o_que_interessa_ouvir(self):
         frente = ('<style>.a{color:red}</style><div class="badge x">Residência</div><div>Homem, 62 anos.</div>'
@@ -699,13 +909,19 @@ class TextoDoCartao(unittest.TestCase):
             self.assertFalse(v.cobre(leitor.time.monotonic()))
             v.diz("Oi")
             self.assertTrue(v.cobre(leitor.time.monotonic()))
+            self.assertFalse(v.soando(), "pediu, mas ainda não sai som")
             v.recebe({"id": v.id, "comecou": 1})
+            self.assertTrue(v.soando())
             v.recebe({"id": v.id, "acabou": 1})
             self.assertTrue(v.cobre(leitor.time.monotonic()), "acabou agora mesmo")
             self.assertFalse(v.cobre(leitor.time.monotonic() + 1))
             self.assertFalse(v.parada_ha(0), "nem abriu")
             v.edge = object()
             self.assertEqual((v.parada_ha(-1), v.parada_ha(300)), (True, False))
+            v.ja_falam = lambda: True
+            v.diz("Qual a dose?")
+            v.recebe({"id": v.id, "comecou": 1})
+            self.assertFalse(v.falando, "a pessoa já respondia: não falo por cima")
 
 
 class Consumo(unittest.TestCase):
@@ -794,6 +1010,28 @@ class Popup(unittest.TestCase):
 
         with mock.patch.object(rapido.winsound, "Beep", junto), mock.patch.object(rapido, "ESPERA_AUTORIZACAO_S", 0.3):
             return asyncio.run(roda())
+
+    def test_resposta_sem_nota_ensina_a_pedir_a_correcao(self):
+        p = rapido.Popup.__new__(rapido.Popup)
+        p.estado, p.atravessa = "ouvindo", lambda sim: None
+        self.addCleanup(rapido.muda_modo, "cuidadoso")
+        for modo, falta in (("total", rapido.COMO_CORRIGIR), ("cuidadoso", "ligue o ⚡")):
+            rapido.muda_modo(modo)
+            p.recebe("sem nota", "Ceftriaxona")
+            self.assertIn("Ceftriaxona", p.recado)
+            self.assertIn(falta, p.recado_fim)
+
+    def test_mostra_o_fim_do_que_ouviu_enquanto_espera_o_resto(self):
+        p = rapido.Popup.__new__(rapido.Popup)
+        p.fonte, p.L, p.estado, p.recado, p.recado_fim, p.recado_ate, p.atravessa = NS(measure=len), 58 + 80, "ouvindo", "", "", 0.0, lambda sim: None
+        p.recebe("ouvi", "Ceftriaxona com azitromicina por sete dias e depois reavaliar com radiografia")
+        self.assertTrue(p.recado.startswith("...") and "com radiografia" in p.recado and p.recado.endswith(rapido.CONTINUE), p.recado)
+        self.assertGreater(p.recado_ate, rapido.time.monotonic())
+        p.recebe("fazendo", "Ceftriaxona")
+        self.assertEqual(p.recado_ate, 0.0, "a fala fechou: já não dá para continuar")
+        p.recebe("fala", "Bom. Certo.")
+        p.recebe("ouvindo", "")
+        self.assertGreater(p.recado_ate, rapido.time.monotonic(), "a frase da IA continua na tela")
 
     def test_tecla_autoriza_e_silencio_recusa(self):
         self.assertTrue(self.pergunta(rapido.tecla_tocada))

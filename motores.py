@@ -7,6 +7,7 @@ hora o que está sob o clique ou com o cursor.
 """
 import asyncio
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -48,6 +49,7 @@ PROGRAMAS = {"chatgpt": "codex.exe", **{v: c.programa for v, c in agentes.TIPOS.
 DIRETO = ["-c", 'openai_base_url="https://chatgpt.com/backend-api/codex"']
 ESPERA_CHATGPT_S = 20  # o modelo mais rápido; os outros pensam mais
 LIMITE_S = 240  # tarefa conduzida pelo Claude ou Antigravity
+SEM_SINAL_S = 25  # o Claude ou o Antigravity calado por tanto tempo travou; os modelos fortes têm o triplo
 LIMITE_LIVRE_S = 900  # com permissão total, qualquer assinatura pode ir até aqui
 BOTOES = 100  # quantos botões e campos da tela vão na lista para a IA
 SIMULADO = (
@@ -114,8 +116,18 @@ async def ate_a_pausa(partes, pausa_s: float = 0.15):
 
 
 class ChatGPT(chatgpt.ChatGPTProvider):
+    so_texto = False
+
     def _launch(self) -> list[str]:
         return comando_chatgpt()
+
+    async def pergunta(self, texto: str) -> str:
+        """Uma resposta escrita, sem tela nem comandos."""
+        self.so_texto = True
+        try:
+            return "".join([str(p) async for p in super().stream([Message("user", texto)])])
+        finally:
+            self.so_texto = False
 
     async def stream(self, messages, **k):
         extra = [agentes.ABRIR, agentes.escuta(f'write only: done "{agentes.IGNORADO}"'), contexto(), conversa.texto()]
@@ -124,6 +136,8 @@ class ChatGPT(chatgpt.ChatGPTProvider):
 
     def _thread_params(self, instructions: str) -> dict:
         p = super()._thread_params(instructions)
+        if self.so_texto:
+            p["baseInstructions"], p["dynamicTools"] = "Reply only with the text asked for, in the exact format asked for.", []
         if agentes.fast.is_set():
             p["serviceTier"] = "priority"  # sem isto, vale a fila normal: nenhum modelo vem com o Fast ligado
         return p
@@ -215,6 +229,7 @@ NAVEGADORES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.ex
 _VAI_PARA_A_BARRA = ({"control", "l"}, {"control", "t"}, {"control", "n"}, {"option", "d"}, {"f6"})
 olho = None
 ao_falar = print  # quem mostra a resposta para a pessoa
+atalho = None  # faz o pedido sem passar pela tela, ou devolve None (avalia.py)
 
 
 def generico(v) -> bool:
@@ -233,6 +248,7 @@ class Cerebro(Brain):
         self.pergunta = ""
         self.contadas = 0  # quantas falas o modelo já recebeu
         self.falhou_no_passo = None  # passo em que uma linha não funcionou
+        self.cartao = None  # a pessoa respondeu este cartão do Anki: a IA não mexe no seguinte
         self.na_barra = False  # o cursor foi levado à barra de endereço por um atalho
         self.decidindo = False  # há uma pergunta na tela, sobre uma ação que não depende do ponteiro
         self.elements, self.executa = Tabela(self.ring), self.executor.execute
@@ -280,10 +296,25 @@ class Cerebro(Brain):
         else:
             super()._stop_on_refused(cmd, why)
 
+    def _passou_do_cartao(self) -> bool:
+        """O cartão respondido já teve nota? Se o Anki não disser (ou acabou o baralho), não há como saber."""
+        ate = time.monotonic() + 0.5  # entre um cartão e outro ele fica um instante sem nenhum
+        while not (marca := anki.dois_lados()[0]) and time.monotonic() < ate:
+            time.sleep(0.05)
+        return bool(marca) and marca != self.cartao
+
     async def _dispatch(self, cmd, tempo, quadro, avaliacao=None, plano=None):
         if self.falhou_no_passo == self._turn_no and cmd.verb not in ("say", "answer", "release"):
             if avaliacao is not None:
                 avaliacao.cancel()
+            self._skip_stopped(cmd, tempo)
+            return
+        if cmd.verb not in ("say", "answer", "done", "release") and self.cartao and await asyncio.to_thread(self._passou_do_cartao):
+            # Um modelo mais forte dava "De novo" nos cartões seguintes, que ninguém tinha respondido.
+            if avaliacao is not None:
+                avaliacao.cancel()
+            self.feedback.append("This card is graded and the request is over. The card now on screen is the user's: touch nothing, finish with one short sentence.")
+            self.falhou_no_passo, self._done_summary = self._turn_no, self._done_summary or "Nota dada"
             self._skip_stopped(cmd, tempo)
             return
         if cmd.verb in ("say", "answer") and not self._stopping():
@@ -374,11 +405,33 @@ class Cerebro(Brain):
         pedido = task
         if agentes.livre.is_set():
             self.cfg = replace(self.cfg, max_seconds=LIMITE_LIVRE_S)
-        r = await (super()._run(task) if self.agente is None else self._conduz(task))
+        r = atalho and await self._pelo_atalho(task)
+        r = r or await (super()._run(task) if self.agente is None else self._conduz(task))
         resposta = " ".join(self.said) or r.summary or ""
         if r.status != "error" and agentes.IGNORADO not in resposta:
-            conversa.anota(task, resposta if r.status == "done" else f"({r.status})")
+            conversa.anota(task, resposta if r.status in ("done", "asked") and resposta else f"({r.status})")
         return r
+
+    async def _pelo_atalho(self, task: str) -> RunResult | None:
+        self.task = task
+        try:
+            r = await atalho(self, task)
+        except Exception as erro:
+            print(f"atalho: {erro!r}")
+            return None  # segue pelo caminho normal
+        if r is not None:
+            if r.status == "done" and r.summary:
+                ao_falar(r.summary)
+            await self.esfria()
+        return r
+
+    async def escreve(self, texto: str) -> agentes.Fim:
+        """Uma pergunta só de texto à assinatura em uso."""
+        if self.agente is None:
+            return agentes.Fim(True, await self.provider.pergunta(texto))
+        if self._abrindo is not None:
+            await asyncio.wait({self._abrindo}, timeout=30)
+        return await self.agente.pede(texto, None)
 
     async def _botoes(self) -> str:
         quadro = self.ring.newest()
@@ -396,11 +449,19 @@ class Cerebro(Brain):
         partes = [contexto(), conversa.texto(), f'Spoken request: "{task}"' + (SIMULADO if self.cfg.dry_run else ""), await self._botoes()]
         texto, limite = "\n".join(filter(None, partes)), LIMITE_LIVRE_S if agentes.livre.is_set() else LIMITE_S
         agente = asyncio.create_task(self.agente.pede(texto, self.ring.newest().jpeg))
+        empresa, modelo = split_spec(self.provider.name)
+        travou, sinal = False, SEM_SINAL_S * (1 if modelo == MODELOS.get(empresa, PADRAO)[0][1] else 3)
+        self.agente.vivo = time.monotonic()
         try:
-            while not agente.done() and not self.killswitch.stopped and self.clock.now() - inicio < limite:
+            while not agente.done() and not self.killswitch.stopped and self.clock.now() - inicio < limite and not travou:
                 await asyncio.wait({agente}, timeout=0.1)
+                if maos.vez.locked():
+                    self.agente.vivo = time.monotonic()  # é a vez do computador, ou da pessoa que ainda não autorizou
+                travou = time.monotonic() - self.agente.vivo > sinal
             if self.killswitch.stopped:
                 r.status, r.summary = "stopped", self.killswitch.reason or "stopped"
+            elif travou and not agente.done():
+                r.status, r.error = "error", f"timed out: no sign of life for {sinal} s"
             elif not agente.done():
                 r.status = "timeout"
             else:

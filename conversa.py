@@ -21,10 +21,34 @@ _ORDEM = re.compile(
 )
 
 
+# "Avalie as minhas respostas e marque no Anki" também vale daqui em diante, sem dizer
+# "quando eu responder". Resposta de cartão também fala em corrigir e avaliar ("corrigir
+# a hipocalemia", "avaliar a resposta ao tratamento"): por isso a frase precisa dizer
+# que quem vai responder é a pessoa.
+_NOTA = (
+    r"\b(?:avali(?:a|e|ar|ando)?|corri(?:ge|ja|gir|gindo)|classifi(?:ca|que|car|cando)|julg(?:a|ue|ar|ando)|analis(?:a|e|ar|ando)|conf(?:ere|ira|erir|erindo)|"
+    r"d(?:á|a|ar|ando|ê)(?: a| as| uma)? notas?|mar(?:ca|que|car|cando)\b(?=.*\b(?:bom|errei|acert\w+|cart(?:ão|ões)))|"
+    r"(?:diz|diga|fal[ae]|v[êe]) se (?:eu )?(?:acert\w+|(?:est|t)[áa] cert\w+))\b"
+)
+_CARTOES = r"\b(?:anki|cart(?:ão|ões)|cards?|flash ?cards?)\b"
+_EU = (
+    r"(?:\bminhas? respostas?\b|\brespostas? que eu der\b|\b(?:eu|vou) (?:vou |for )?(?:respond(?:o|er|endo)|fal(?:o|ar|ando)|digo|di(?:sser|zer|zendo))\b|"
+    rf"\b(?:vamos|bora|vou|quero|ajuda a|come[çc]ar a) (?:(?:estudar|responder)\b|(?:revisar|fazer|treinar|praticar)\b.*{_CARTOES}))"
+)
+_AS_RESPOSTAS = r"\bas respostas\b(?=\W*(?:$|e\b|n[oa]s?\b|d[oa]s?\b|que\b|quando\b|a[íi]\b))"
+_CORRIGIR = re.compile(rf"{_NOTA}.*{_EU}|{_EU}.*{_NOTA}|{_CARTOES}.*\bvoc[êe] (?:vai |j[áa] )?{_NOTA}|(?:^\W*|\bvoc[êe]\b.*){_NOTA}.*{_AS_RESPOSTAS}", re.I)
+_ACEITO = re.compile(r"\W*combinado\b", re.I)
+
+
+def pede_correcao(texto: str) -> bool:
+    """Pede para avaliar o que a pessoa vai responder?"""
+    return bool(_CORRIGIR.search(texto))
+
+
 def e_combinado(texto: str) -> bool:
     """A frase ensina uma regra para daqui em diante?"""
     m = _COMBINADO.search(texto)
-    return bool(m and _ORDEM.search(texto, m.end()))
+    return bool(m and _ORDEM.search(texto, m.end())) or pede_correcao(texto)
 
 
 def _curto(texto: str, limite: int) -> str:
@@ -52,7 +76,8 @@ class Conversa:
     def anota(self, pedido: str, resposta: str) -> None:
         self._vence()
         pedido = _curto(pedido, 400)
-        if e_combinado(pedido):
+        # As frases possíveis não cabem numa lista: vale também o que a IA aceitou como regra.
+        if e_combinado(pedido) or _ACEITO.match(resposta) and len(pedido.split()) > 2:
             self.regras = [*[r for r in self.regras if r != pedido], pedido][-COMBINADOS:]
         self.trocas = [*self.trocas, (pedido, _curto(resposta, 240))][-ULTIMOS:]
         self.ultima = time.monotonic()

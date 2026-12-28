@@ -19,6 +19,8 @@ import numpy as np
 
 from freefall.audio import local_speech
 
+import termos
+
 RATE, FIOS = 16_000, 4
 RESERVA = "parakeet:v3"
 MODELO = "cohere-transcribe-2.0-nano-Q4_K_M.gguf"
@@ -46,6 +48,10 @@ NOMES = tuple((re.compile(rf"\b(?:{p})\b", re.I), nome) for p, nome in (
     (r"google (?:crom[eio]|chrom(?:es|ie|ing))", "Google Chrome"),
     (r"(?:b\. ?u\. ?a\.?|bu a|buy a|booyah|pui) dive", "BUA Dive"),
 ))  # fmt: skip
+
+# Uma palavra solta e comprida às vezes sai com letras gregas no meio: "Hiperποτασimmία".
+GREGAS = str.maketrans("αβγδεζηθικλμνξοπρσςτυφχψω", "abgdezitiklmnxoprsstifkso")
+MISTURADA = re.compile(r"[Α-ώ]{2}|[a-zà-ÿ][Α-ώ]")  # "β" sozinho, "μg", "γGT" e "TNFα" ficam
 
 duracao = 0.0  # segundos da última gravação
 falado = 0.0  # segundos em que havia mesmo voz nela
@@ -139,6 +145,7 @@ def carrega() -> None:
             except (OSError, AttributeError) as erro:
                 print(f"ouvido: sem o Cohere ({erro!r}); uso o Parakeet")
                 _motor = Reserva()
+            grafia("pronto")  # abre a lista de termos e o corretor do Windows
 
 
 def com_voz(onda: np.ndarray) -> float:
@@ -150,15 +157,32 @@ def com_voz(onda: np.ndarray) -> float:
     return 0.01 * int((forca > max(0.004, 0.08 * forca.max())).sum())
 
 
+def _latina(palavra: re.Match) -> str:
+    if not MISTURADA.search(p := palavra[0]):
+        return p
+    solta = lambda c: unicodedata.normalize("NFD", c)[0] if "GREEK" in unicodedata.name(c, "") else c  # noqa: E731
+    p = "".join(map(solta, p))
+    return p.translate(GREGAS) if p[0] == p[0].lower() else p.lower().translate(GREGAS).capitalize()
+
+
 def arruma(texto: str) -> str:
     """Sem aspas e parênteses em volta. "" se veio em outro alfabeto: é ruído."""
-    texto = " ".join(texto.split()).strip("\"'()[]«»“”‘’ ")
+    texto = re.sub(r"[^\W\d_]+", _latina, " ".join(texto.split()).strip("\"'()[]«»“”‘’ "))
     nossas = lambda c: any(a in unicodedata.name(c, "") for a in ("LATIN", "GREEK", "MICRO", "ORDINAL"))  # noqa: E731
     if any(c.isalpha() and not nossas(c) for c in texto):
         return ""
     for errado, nome in NOMES:
         texto = errado.sub(nome, texto)
     return texto
+
+
+def grafia(texto: str) -> str:
+    """Os termos médicos escritos do jeito certo. Se o corretor falhar, fica como veio."""
+    try:
+        return termos.corrige(texto)
+    except Exception as erro:
+        print(f"ouvido: sem o corretor de termos ({erro!r})")
+        return texto
 
 
 def transcreve(pcm: bytes, rate: int = RATE) -> str:
@@ -173,4 +197,5 @@ def transcreve(pcm: bytes, rate: int = RATE) -> str:
         return ""
     with _vez:
         duracao, falado = len(onda) / RATE, com_voz(onda)
-        return arruma(_motor.ouve(onda))
+        texto = _motor.ouve(onda)
+    return grafia(arruma(texto))

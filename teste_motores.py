@@ -25,6 +25,9 @@ from freefall.act.quartz import DryRunBackend  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import agentes  # noqa: E402
+import anki  # noqa: E402
+import avalia  # noqa: E402
+import microfone  # noqa: E402
 import motores  # noqa: E402
 import rapido  # noqa: E402
 from olho import Alvo, Controle  # noqa: E402
@@ -37,6 +40,14 @@ def _proibido(*a, **k):
 # Os testes nunca abrem, digitam, clicam nem mexem em janela de verdade.
 motores.janelas.WindowsBackend = motores.janelas.os.startfile = motores.janelas.abre_no_explorador = motores.janelas.atalhos.abre = _proibido
 motores.janelas.traz = motores.janelas._u32.PostMessageW = motores.janelas._u32.ShowWindow = motores.janelas._u32.keybd_event = _proibido
+
+
+def _sem_anki(*a, **k):
+    raise OSError("sem Anki nos testes")
+
+
+# Nem veem o Anki da pessoa, que pode estar aberto numa revisão de verdade.
+anki._u32.PostMessageW, anki.chama, anki.janela, anki.na_frente = _proibido, _sem_anki, lambda: 0, lambda: False
 
 BUSCA = Alvo("Caixa de pesquisa", "campo", False, "searchhost.exe")
 ENVIAR = Alvo("Enviar", "botão", False, "chrome.exe")
@@ -58,11 +69,17 @@ class Roteiro(agentes.Agente):
 
     programa = pasta = "roteiro"
     lotes, respostas, mexeu, no_meio, no_fim = [], [], False, "", ""
+    notas, perguntas, trava = [], [], 0.0  # o que ele responde quando só pedem a nota de um cartão
 
     async def abre(self):
         pass
 
     async def pede(self, texto, jpeg):
+        await asyncio.sleep(type(self).trava)
+        if jpeg is None:
+            type(self).perguntas.append(texto)
+            nota = type(self).notas.pop(0)
+            return agentes.Fim(True, nota() if callable(nota) else nota)
         maos, type(self).pedido = self.ponte.maos, texto
         for lote in type(self).lotes:
             if type(self).mexeu:
@@ -98,9 +115,12 @@ class Fluxo(unittest.TestCase):
             p.start()
             cls.addClassCleanup(p.stop)
 
+    ao_fazer = feitas = None
+
     def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente=""):
         """Devolve (linhas que rodaram, perguntas feitas, falas, saída)."""
         feitas, falas, saida = [], [], io.StringIO()
+        self.feitas, self.ao_fazer = feitas, self.ao_fazer or (lambda linha: None)
         Roteiro.lotes, Roteiro.respostas, Roteiro.mexeu, Roteiro.no_meio, Roteiro.no_fim = lotes, [], mexeu, no_meio, no_fim
         original = motores.Cerebro._dispatch
 
@@ -110,6 +130,7 @@ class Fluxo(unittest.TestCase):
             x = cerebro.timings[-1].extra
             if x.get("verdict") == "allow" and not x.get("skipped"):
                 feitas.append(cmd.raw)
+                self.ao_fazer(cmd.raw)
 
         async def escreve(provedor, mensagens, **k):
             self.mensagens = mensagens
@@ -323,6 +344,193 @@ class Fluxo(unittest.TestCase):
             self.assertIn(f'- user: "{regra}"', enviado)
             self.assertIn("Standing rules", enviado)
         self.assertEqual(motores.conversa.combinados(), [regra])
+
+    # -------------------------------------------- cartão corrigido em uma ida
+    REGRA = "Quando eu responder, mostra a resposta e dá a nota"
+
+    def corrige(self, dito, *notas, lado="pergunta", certa="Ceftriaxona + azitromicina", regra=REGRA, lotes=(), ao_apertar=lambda b: None, **k):
+        """Como `roda`, com um cartão na tela. Devolve (o que foi apertado no Anki, falas, saída)."""
+        self.lado, self.cartao, apertou, original = lado, (1, 0), [], motores.atalho
+
+        def aperta(botao):
+            apertou.append((botao, time.monotonic()))
+            self.lado = "resposta" if botao == "mostrar" else "pergunta"
+            self.cartao = self.cartao if botao == "mostrar" else (2, 1)
+            ao_apertar(botao)
+            return ""
+
+        def guarda(cerebro, pedido):
+            self.cerebro = cerebro
+            return original(cerebro, pedido)
+
+        Roteiro.notas, Roteiro.perguntas = list(notas), []
+        rapido.ligeiro.set()
+        self.addCleanup(rapido.ligeiro.clear)
+        if regra:
+            motores.conversa.anota(regra, "Combinado")
+        with mock.patch.object(rapido, "tela_anki", NS(lado=lambda: self.lado, aperta=aperta)), mock.patch.object(motores, "atalho", guarda), \
+             mock.patch.multiple(anki, na_frente=lambda: True, dois_lados=lambda: (self.cartao, "Qual o antibiótico?", certa)), \
+             mock.patch.multiple(avalia, VER_S=k.pop("ver", 0.02), VER_ERRO_S=k.pop("ver_erro", 0.02), ESPERA_S=k.pop("espera", 5),
+                                 SEGURA_S=k.pop("segura", 0.02)):  # fmt: skip
+            _, _, falas, saida = self.roda(dito, *lotes, **k)
+        self.quando = [t for _, t in apertou]
+        return [b for b, _ in apertou], falas, saida
+
+    def test_cartao_respondido_e_corrigido_em_uma_ida(self):
+        """Eram quatro idas à IA, com a tela: 4,6 s até a nota."""
+        nota = "NOTA: Difícil\nFRASE: Faltou a azitromicina."
+        apertou, falas, saida = self.corrige("Ceftriaxona.", nota)
+        self.assertEqual(apertou, ["mostrar", "difícil"])
+        self.assertEqual(falas, ["Difícil. Faltou a azitromicina.", 'Difícil. Faltou a azitromicina. Se ouvi errado, diga "desfazer"'], "já com a resposta na tela")
+        self.assertEqual(len(Roteiro.perguntas), 1, "e sem a imagem da tela")
+        for trecho in ("Qual o antibiótico?", "Ceftriaxona + azitromicina", "ALOUD: Ceftriaxona.", self.REGRA):
+            self.assertIn(trecho, Roteiro.perguntas[0])
+        self.assertIn("result: done", saida)
+        self.assertEqual(motores.conversa.trocas[-1], ("Ceftriaxona.", 'Difícil. Faltou a azitromicina. Se ouvi errado, diga "desfazer"'))
+        self.assertGreater(rapido.nota_em, self.quando[1], "o que já vinha sendo dito não vale para o próximo cartão")
+
+    def test_resposta_igual_a_do_cartao_nem_vai_para_a_ia(self):
+        apertou, falas, _ = self.corrige("Ceftriaxona e azitromicina.")
+        self.assertEqual((apertou, Roteiro.perguntas), (["mostrar", "bom"], []))
+        self.assertIn("Bom", falas[0])
+        apertou, *_ = self.corrige("Ceftriaxona e azitromicina.", "NOTA: Fácil\nFRASE: Certo.", regra=self.REGRA + ", e se eu acertar tudo marca fácil")
+        self.assertEqual((apertou, len(Roteiro.perguntas)), (["mostrar", "fácil"], 1), "a regra dela vale mais")
+
+    def test_o_cartao_so_vira_depois_de_dar_tempo_de_lembrar_do_resto(self):
+        """A IA já avalia com 1 s de silêncio, mas ver a resposta entregaria o que faltava lembrar."""
+        for dito, fala, segundos in (("Ceftriaxona.", 0, 0.4), ("Ceftriaxona, pronto.", 0, 0), ("Ceftriaxona mais azitromicina", 0, 0), ("Ceftriaxona.", 0.8, 0.8)):
+            pedida = []  # quando a IA recebeu a pergunta
+            with mock.patch.object(microfone, "falando", lambda p=pedida, s=fala: bool(p) and time.monotonic() - p[0] < s):
+                self.assertEqual(self.corrige(dito, lambda p=pedida: p.append(time.monotonic()) or "NOTA: Bom", segura=0.4)[0], ["mostrar", "bom"])
+            espera = self.quando[0] - pedida[0]
+            self.assertTrue(segundos - 0.2 < espera < segundos + 0.35, (dito, fala, espera))
+
+    def test_quem_errou_ve_a_resposta_por_mais_tempo(self):
+        self.corrige("Ceftriaxona e azitromicina.", ver=0.05, ver_erro=0.6)
+        self.assertLess(self.quando[1] - self.quando[0], 0.5)
+        self.corrige("Aciclovir.", "NOTA: De novo\nFRASE: Era outro.", ver=0.05, ver_erro=0.6)
+        self.assertGreater(self.quando[1] - self.quando[0], 0.55)
+
+    def test_o_resto_da_resposta_entra_na_nota(self):
+        """A pessoa lembrou do resto quando a IA já estava dando a nota."""
+
+        def ainda_fala():
+            self.cerebro.add_utterance("e azitromicina também")
+            return "NOTA: Difícil\nFRASE: Faltou a azitromicina."
+
+        apertou, falas, _ = self.corrige("Ceftriaxona.", ainda_fala, "NOTA: Bom\nFRASE: Certo.")
+        self.assertEqual((apertou, falas), (["mostrar", "bom"], ["Bom. Certo."]))
+        self.assertIn("ALOUD: Ceftriaxona. e azitromicina também", Roteiro.perguntas[1])
+
+    def test_com_a_leitura_ligada_quem_errou_ouve_a_resposta_certa_ate_o_fim(self):
+        class Voz:
+            falando, lidas = False, []
+
+            def diz(self, texto):
+                self.lidas.append((texto, time.monotonic()))
+                self.falando = True
+                threading.Timer(0.5, setattr, (self, "falando", False)).start()
+                return True
+
+        rapido.lendo.set()
+        self.addCleanup(rapido.lendo.clear)
+        with mock.patch.object(rapido, "voz", Voz()):
+            self.assertEqual(self.corrige("Ceftriaxona e azitromicina.")[0], ["mostrar", "bom"])
+            self.assertEqual(Voz.lidas, [], "quem acertou vai direto para o próximo")
+            self.assertEqual(self.corrige("Ceftriaxona.", "NOTA: Difícil\nFRASE: Faltou a azitromicina.")[0], ["mostrar", "difícil"])
+            (texto, quando), = Voz.lidas
+            self.assertEqual(texto, "Ceftriaxona + azitromicina")
+            self.assertGreater(self.quando[1] - quando, 0.45)
+        self.assertIsNone(avalia.corrigindo)
+
+    def test_o_que_chega_enquanto_o_botao_e_apertado_nao_responde_o_proximo_cartao(self):
+        tarde = lambda botao: botao == "bom" and self.cerebro.add_utterance("por sete dias")  # noqa: E731
+        apertou, falas, _ = self.corrige("Ceftriaxona e azitromicina.", ao_apertar=tarde)
+        self.assertEqual(apertou, ["mostrar", "bom"])
+        self.assertIn('Isto chegou depois da nota: "por sete dias"', falas[0])
+        rapido.cerebro = self.cerebro
+        self.addCleanup(setattr, rapido, "cerebro", None)
+        self.assertEqual(rapido.sobra(), "")
+
+    def test_a_nota_espera_quem_ainda_esta_falando(self):
+        fala = iter([True] * 5)
+
+        def falando():
+            if next(fala, False):
+                return True
+            if len(Roteiro.perguntas) == 1:
+                self.cerebro.add_utterance("e azitromicina")
+            return False
+
+        with mock.patch.object(microfone, "falando", falando):
+            apertou, *_ = self.corrige("Ceftriaxona.", "NOTA: Difícil", "NOTA: Bom")
+        self.assertEqual((apertou, len(Roteiro.perguntas)), (["mostrar", "bom"], 2))
+
+    def test_o_que_nao_cabe_em_uma_ida_segue_pelo_caminho_normal(self):
+        lote = ["press 3"]
+        self.assertEqual(self.corrige("O que é isso?", "NOTA: tela\nFRASE: ok", lotes=[lote])[0], ["mostrar"])
+        self.assertIn("O que é isso?", Roteiro.pedido)
+        self.assertEqual(self.corrige("O que é isso?", "Não entendi o formato", lotes=[lote])[0], ["mostrar"])
+        for k in (dict(regra=""), dict(certa="(imagem)"), dict(certa=""), dict(regra="Quando eu responder, dá a nota e anota no Word"), dict(lado="resposta")):
+            motores.conversa.esquece()
+            Roteiro.pedido, avalia._virado = "", None
+            apertou, *_ = self.corrige("Ceftriaxona.", lotes=[lote], **k)
+            self.assertEqual((apertou, Roteiro.perguntas), ([], []), k)
+            self.assertIn("Ceftriaxona.", Roteiro.pedido, k)
+        with mock.patch.object(rapido.ligeiro, "is_set", lambda: False):
+            self.assertEqual(self.corrige("Ceftriaxona.", lotes=[lote])[0], [], "no modo cuidadoso, não")
+
+    def test_a_ia_nunca_da_nota_no_cartao_que_a_pessoa_nao_respondeu(self):
+        """No ensaio, um modelo mais forte respondeu pela tela e seguiu dando "De novo" em
+        três cartões que ninguém tinha respondido. Vale em todos os modos."""
+        self.ao_fazer = lambda linha: linha == "press 3" and setattr(self, "cartao", (self.cartao[0] + 1, self.cartao[1] + 1))
+        for chatgpt in (False, True):
+            for livre in (False, True):
+                motores.conversa.esquece()
+                (agentes.livre.set if livre else agentes.livre.clear)()
+                lotes = [["press 3", "press space", "press 1"], ["press 1"], ['done "Bom."']]
+                self.corrige("O que é isso?", "NOTA: tela\nFRASE: ok", lotes=lotes, chatgpt=chatgpt)
+                self.assertEqual([c for c in self.feitas if not c.startswith("done")], ["press 3"], (chatgpt, livre))
+        agentes.livre.clear()
+        motores.conversa.esquece()
+        self.corrige("Dá bom em todos os cartões", regra="", lotes=[["press 3", "press 3"], ['done "Pronto."']])
+        self.assertEqual(self.feitas[:2], ["press 3", "press 3"], "sem ser uma resposta, faz o que foi pedido")
+
+    def test_anki_que_nao_responde_nao_bloqueia_a_ia(self):
+        for marca, passou in (((), False), ((1, 0), False), ((2, 1), True)):
+            with mock.patch.object(anki, "dois_lados", lambda: (marca, "", "")):  # noqa: B023
+                self.assertEqual(motores.Cerebro._passou_do_cartao(NS(cartao=(1, 0))), passou, marca)
+
+    def test_na_duvida_a_nota_nao_e_dada(self):
+        apertou, falas, _ = self.corrige("Peraí que o telefone tocou", "NOTA: nenhuma\nFRASE: ok")
+        self.assertEqual(apertou, ["mostrar"])
+        self.assertIn("Diga a nota", falas[0])
+        apertou, falas, _ = self.corrige("Ceftriaxona.", lambda: setattr(self, "cartao", (2, 1)) or "NOTA: Bom")
+        self.assertEqual((apertou, falas), (["mostrar"], []), "a própria pessoa já deu a nota")
+        apertou, _, saida = self.corrige("Ceftriaxona.", lambda: self.cerebro.killswitch.trigger("você mandou parar") or "NOTA: Bom")
+        self.assertEqual(apertou, [], "parou antes de o cartão virar")
+        self.assertIn("result: stopped", saida)
+
+    def test_ia_que_trava_na_nota_passa_a_vez_e_a_proxima_continua_do_mesmo_cartao(self):
+        with mock.patch.object(Roteiro, "trava", 8):
+            inicio = time.monotonic()
+            apertou, _, saida = self.corrige("Ceftriaxona.", espera=0.2)
+            self.assertLess(time.monotonic() - inicio, 6)
+        self.assertEqual(apertou, ["mostrar"])
+        self.assertEqual(rapido.porque(saida[saida.index("result: error") :]), "demorou demais")
+        apertou, *_ = self.corrige("Ceftriaxona.", "NOTA: Difícil", lado="resposta")
+        self.assertEqual(apertou, ["difícil"])
+
+    def test_ia_sem_sinal_de_vida_passa_a_vez(self):
+        """Um pedido ficou 50 s parado até a pessoa mandar parar."""
+        with mock.patch.object(motores, "SEM_SINAL_S", 0.1), mock.patch.object(Roteiro, "trava", 8):
+            inicio = time.monotonic()
+            saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA)[3]
+            self.assertLess(time.monotonic() - inicio, 6)
+        self.assertEqual(rapido.porque(saida[saida.index("result: error") :]), "demorou demais")
+        with mock.patch.object(motores, "SEM_SINAL_S", 0.05):  # a pergunta fica 0,3 s na tela: quem demora é a pessoa
+            saida = self.roda("Mande mensagem", ["click 10 10"], sob=ENVIAR)[3]
+        self.assertNotIn("result: error", saida)
 
     def test_pessoa_mexeu_no_mouse_nada_roda_as_cegas(self):
         feitas, *_ = self.roda("Abra a calculadora", ABRE, foco=BUSCA, mexeu=True)

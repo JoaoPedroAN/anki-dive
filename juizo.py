@@ -67,6 +67,11 @@ def e_pedido(texto: str) -> bool:
     return False
 
 
+def cita_o_computador(texto: str) -> bool:
+    """Fala de algo do computador: janela, aba, vídeo, volume..."""
+    return bool(_COISAS.search(texto))
+
+
 # ------------------------------------------- a ação precisa de autorização?
 # Pedidos em que um Enter ou clique às cegas pode enviar, apagar ou pagar.
 PEDIDO_SENSIVEL = re.compile(

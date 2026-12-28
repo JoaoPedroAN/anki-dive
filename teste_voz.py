@@ -35,8 +35,9 @@ class Ouvido(unittest.TestCase):
                            ("errei - clicar em errei (f3).wav", "resposta"), ("difícil - difícil (al).wav", "resposta")):  # fmt: skip
             aparelho, textos = microfone.Microfone(), []
             som.recebe(aparelho, som.cena(4, (1.5, som.fala(nome, 0))))
-            for pcm, microfone.ouvinte.ganho in aparelho.fila:
-                textos += [ouvido.transcreve(e.pcm) for e in microfone.ouvinte.feed(pcm, emit_speech=False) if e.kind == "end"]
+            with mock.patch.object(microfone, "ESPERA_S", 0.5):  # aqui ninguém adianta a transcrição para decidir quanto esperar
+                for pcm, microfone.ouvinte.ganho in aparelho.fila:
+                    textos += [ouvido.transcreve(e.pcm) for e in microfone.ouvinte.feed(pcm, emit_speech=False) if e.kind == "end"]
             with self.subTest(nome):
                 self.assertEqual([atalhos.entende(t, lado, True) for t in textos], [("anki", nome.split(" - ")[0])], textos)
 
@@ -47,7 +48,8 @@ class Ouvido(unittest.TestCase):
     def test_arruma_o_texto(self):
         for ouvi, fica in {
             '"Abre o git hub."': "Abre o GitHub.", "Open cloud code": "Open Claude Code", "ご視聴ありがとう": "", "Да.": "", "Abre o Ankey": "Abre o Anki",
-            "Dose de 2 µg/kg, 1ª opção": "Dose de 2 µg/kg, 1ª opção", "Abre o Google Cromo": "Abre o Google Chrome",
+            "Dose de 2 µg/kg, 1ª opção": "Dose de 2 µg/kg, 1ª opção", "Hiperποτασimmία e acidose": "Hiperpotasimmia e acidose",
+            "β-bloqueador, 5 μg, γGT, TNFα": "β-bloqueador, 5 μg, γGT, TNFα", "ποτάσσιο": "potassio", "Abre o Google Cromo": "Abre o Google Chrome",
         }.items():  # fmt: skip
             self.assertEqual(ouvido.arruma(ouvi), fica)
 

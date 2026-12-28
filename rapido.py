@@ -32,6 +32,7 @@ from freefall.config import split_spec
 
 import anki
 import atalhos
+import avalia
 import comandos
 import janelas
 import juizo
@@ -41,7 +42,7 @@ import motores
 import ouvido
 import uso
 from agentes import fast, ligeiro, livre
-from conversa import conversa, e_combinado
+from conversa import conversa, e_combinado, pede_correcao
 
 AQUI = Path(__file__).resolve().parent
 AJUSTES = AQUI / "ajustes.json"
@@ -63,6 +64,7 @@ autorizado = threading.Event()
 trocou = threading.Event()  # a pessoa escolheu outra assinatura, modelo ou modo
 real = False
 chamada_ate = 0.0
+nota_em = 0.0  # quando o último cartão teve a nota dada
 avisos: queue.Queue = queue.Queue()  # (estado, texto) para o pop-up
 
 
@@ -197,45 +199,106 @@ def situacao() -> tuple[str, bool]:
     return (tela_anki.lado(), anki.na_frente()) if anki.janela() else ("", False)
 
 
-def para_a_ia(texto: str) -> bool:
-    """Faz aqui mesmo o que der. True se o pedido é para a assinatura."""
-    global chamada_ate
+def ouvida(texto: str) -> tuple[tuple | None, str]:
+    """O que a fala quer dizer, sem fazer nada ainda: (ação que dá para fazer aqui
+    ou None, destino se não houver ação ou se ela não der certo). Destinos:
+    "parar"; "chamou" (só "Freefall"); "resposta" de um cartão e "pedido", que vão
+    para a assinatura; "atrasada" (o fim de uma resposta que já teve nota);
+    "conversa", que não era comigo; "sem nota" (parece a resposta de um cartão, mas
+    a pessoa não pediu para corrigir, ou está no modo cuidadoso); e "nada"."""
     agora, fazendo = time.monotonic(), bool(pedido_atual())
     chamado = juizo.CHAMADO.match(texto)
     resto = texto[chamado.end():] if chamado else texto  # fmt: skip
-    if fazendo and is_stop(resto):
-        cerebro.killswitch.trigger("você mandou parar")
-        return False
-    if voz.falando and is_stop(resto):
-        voz.para()
-        return False
+    if (fazendo or voz.falando) and is_stop(resto):
+        return None, "parar"
     lado, frente = situacao()
-    acao = atalhos.entende(texto, lado, frente, ligeiro.is_set() or bool(chamado) or agora < chamada_ate)
-    if acao is None and lado and frente and not conversa.combinados():  # com um combinado, a IA precisa ouvir a resposta
+    no_cartao, chamando = bool(lado and frente), bool(chamado) or agora < chamada_ate
+    acao = atalhos.entende(texto, lado, frente, ligeiro.is_set() or chamando)
+    if acao is None and no_cartao and not conversa.combinados():  # com um combinado, a IA precisa ouvir a resposta
         acao = atalhos.emendado(texto, lado)
-    ouvi_a_leitura = voz.cobre(agora - ouvido.duracao - 1)
-    if acao and not (acao[0] in DO_COMPUTADOR and (fazendo or ouvi_a_leitura)) and faz(*acao):
-        chamada_ate = 0.0
-        return False
-    if ouvi_a_leitura:
-        return False  # pode ser o próprio computador lendo
+    desde = microfone.desde() or agora - ouvido.duracao - 1
+    eco = voz.cobre(desde) and microfone.limpa() < 0.4 and not avalia.por_cima(resto, voz.texto)
+    if acao and acao[0] in DO_COMPUTADOR and (fazendo or eco):
+        acao = None
+    if eco or avalia.PRONTO.fullmatch(texto):
+        return acao, "nada"  # pode ser o próprio computador lendo
     if chamado and not re.search(r"\w", resto):
-        chamada_ate = agora + CHAMADA_S
-        avisos.put(("fala", "Pode falar."))
-        return False
-    if lado and frente:
+        return acao, "chamou"
+    if no_cartao:
         # Quem estuda fala a resposta em voz alta. Só é pedido se a pessoa
         # combinou algo com a IA ("quando eu responder, dê a nota").
         solta = ligeiro.is_set() and (bool(conversa.combinados()) or e_combinado(texto))
+        if avalia.corrigindo and avalia.reagindo(texto):
+            return acao, "nada"
+        if solta and not chamando and avalia.e_resposta(texto):
+            if desde < nota_em + 0.5:
+                return acao, "atrasada"
+            return acao, "nada" if avalia.pensando(texto) else "resposta" if lado == "pergunta" else "pedido"
     else:
         solta = ligeiro.is_set() and len(texto.split()) > 1 and ouvido.falado >= FALA_MINIMA_S
-    if chamado or agora < chamada_ate or solta or juizo.e_pedido(texto):
+    if chamando or solta or juizo.e_pedido(texto) or pede_correcao(texto):
+        return acao, "pedido"
+    return acao, "sem nota" if no_cartao and lado == "pergunta" else "conversa"
+
+
+def para_a_ia(texto: str) -> bool:
+    """Faz aqui mesmo o que der. True se o pedido é para a assinatura."""
+    global chamada_ate
+    acao, destino = ouvida(texto)
+    if acao and faz(*acao):
         chamada_ate = 0.0
-        if not fazendo:
+        return False
+    if destino in ("pedido", "resposta"):
+        chamada_ate = 0.0
+        voz.para()  # falou por cima da leitura
+        if not pedido_atual():
             adianta(texto)
         return True
-    avisos.put(("ignorado", texto))
+    if destino == "parar":
+        voz.para()
+        if pedido_atual():
+            cerebro.killswitch.trigger("você mandou parar")
+    elif destino == "chamou":
+        chamada_ate = time.monotonic() + CHAMADA_S
+        avisos.put(("fala", "Pode falar."))
+    elif destino == "atrasada":
+        avisos.put(("fala", f'Isto chegou depois da nota: "{texto}". Para refazer o cartão, diga "desfazer"'))
+    elif destino in ("conversa", "sem nota"):
+        avisos.put(("ignorado" if destino == "conversa" else "sem nota", texto))
+        print(f"ignorada: {destino}, modo {modo()}, {len(conversa.combinados())} combinado(s)")  # sem o texto: pode ser conversa
     return False
+
+
+# Quantos segundos de silêncio encerram a fala. Fechar sempre em 0,5 s cortava 1 em
+# cada 5 respostas (medido em 28/12/2026: as pausas para lembrar do resto tinham de 0,7
+# a 0,9 s, uma de 1,5 e uma de 2,3).
+BREVE_S, PEDIDO_S, PELA_METADE_S = 0.5, 1.0, 3.0  # a resposta de um cartão tem ainda avalia.SEGURA_S antes de ele virar
+CONTINUA = {"abrir", "site", "pasta", "ir", "digitar", "clicar"}  # "abre o YouTube... e clica no primeiro vídeo"
+FALTA = re.compile(
+    r"(?:[,;:]|\.\.\.|…|\w\W+(?:e|é|ou|de|do|da|dos|das|em|no|na|nos|nas|com|sem|por|pelo|pela|para|pra|que|o|a|os|as|um|uma|mais|menos|maior|menor|igual|"
+    r"são|até|entre|como|tipo|hum+|ah+n?))\W*$", re.I
+)  # fmt: skip
+
+
+def paciencia(texto: str) -> float:
+    """Quanto esperar por mais, se até aqui a fala diz isto. Quem deu um comando
+    inteiro não espera; quem parou no meio de uma resposta tem tempo de lembrar."""
+    if not re.search(r"\w", texto):
+        return BREVE_S
+    if avalia.ACABOU.search(texto):
+        return 0.0
+    acao, destino = ouvida(texto)
+    if destino in ("parar", "chamou") or acao and acao[0] not in CONTINUA:
+        return 0.0
+    if avalia.pensando(texto):
+        return PELA_METADE_S
+    if acao or destino not in ("pedido", "resposta"):
+        return BREVE_S
+    avisos.put(("ouvi", texto))
+    voz.para()  # começou a responder por cima da leitura
+    if destino == "resposta" and avalia.cobre(texto, anki.dois_lados()[2]):
+        return BREVE_S  # já disse tudo
+    return PELA_METADE_S if FALTA.search(texto) else PEDIDO_S
 
 
 def adianta(texto: str) -> None:
@@ -311,12 +374,19 @@ def no_computador(acao: str, alvo) -> str:
     return "Escrevi" if janelas.digita(alvo) else ""
 
 
+def deu_nota() -> None:
+    """O próximo cartão está na tela: o que já vinha sendo dito era do anterior."""
+    global nota_em
+    nota_em = time.monotonic()
+    mexeu.set()
+
+
 def no_anki(o_que: str) -> None:
     inicio = time.monotonic()
     falta = anki.desfaz() if o_que == "desfazer" else tela_anki.aperta(o_que)
     texto = "Anki: " + (falta or FEITO[o_que])
     if not falta:
-        mexeu.set()
+        deu_nota() if o_que in anki.NOTAS else mexeu.set()
         texto += '. Para voltar, diga "desfazer"' if o_que in anki.NOTAS else ""
     print(f"Anki {o_que}: {1000 * (time.monotonic() - inicio):.0f} ms, {texto}")
     avisos.put(("fala", texto))
@@ -377,7 +447,8 @@ def novidade(visto: tuple, vezes: int) -> tuple:
         lado = tela_anki.lado()
         marca, texto = anki.cartao(lado == "resposta") if lado else ((), "")
         if marca and marca != visto and firme(marca, visto):
-            voz.diz(texto)
+            if not (marca[0] and marca[1:] == avalia.corrigindo):  # esta só é lida para quem errou
+                voz.diz(texto)
             return marca
         if not lado and visto:
             voz.para()  # acabou a revisão
@@ -453,6 +524,12 @@ def liga_fast(sim: bool) -> None:
 _voz_original = cli._voice_start
 
 
+def espera(texto: str) -> float:
+    """`paciencia`, sem que um erro prenda a escuta."""
+    segundos = tenta(lambda: paciencia(texto))
+    return segundos if isinstance(segundos, float) else PEDIDO_S
+
+
 async def dirigida(self, texto: str, partial: bool = False):
     """É comigo? Decidido neste computador: conversa não é enviada a ninguém."""
     vai = False if partial else await asyncio.to_thread(tenta, lambda: para_a_ia(texto))
@@ -506,6 +583,10 @@ def instala() -> None:
     motores.instala()
     microfone.instala()
     motores.ao_falar = lambda texto: avisos.put(("fala", texto))
+    motores.atalho = lambda cerebro, pedido: avalia.corrige(cerebro, pedido, tela_anki, deu_nota, voz if lendo.is_set() else None)
+    microfone.paciencia = espera
+    microfone.tocando = lambda: voz.soando()
+    voz.ja_falam = lambda: microfone.falando() and microfone.volume() >= avalia.PERTO_DB
     microfone.ao_trocar = lambda nome: avisos.put(("fala", f"Agora ouço por: {nome}"))
     safety.terminal_confirm = confirma
     cli._voice_start = voz_continua
@@ -717,6 +798,10 @@ RESULTADO = {
 }  # fmt: skip
 
 
+CONTINUE = '   |   continue, ou diga "pronto"'
+COMO_CORRIGIR = 'Para eu corrigir, diga "avalia as minhas respostas"'
+
+
 class Popup:
     L, A, P = 580, 64, 190  # largura, altura da barra e do painel
     LINHAS = 4  # um recado comprido faz a barra crescer até aqui
@@ -854,10 +939,15 @@ class Popup:
             self.nome = texto
         elif tipo == "uso":
             self.usos[texto[0]] = texto[1]
-        elif tipo == "ignorado":
+        elif tipo in ("ignorado", "sem nota"):
             if self.estado == "ouvindo":
-                self.recado, self.recado_fim = f'Ouvi "{texto}', '". Se for pedido, comece com "Freefall"'
-                self.recado_ate = time.monotonic() + 4
+                saida = 'Se for pedido, comece com "Freefall"' if tipo == "ignorado" else COMO_CORRIGIR if ligeiro.is_set() else "Para eu corrigir, ligue o ⚡"
+                self.recado, self.recado_fim = f'Ouvi "{texto}', f'". {saida}'
+                self.recado_ate = time.monotonic() + (4 if tipo == "ignorado" else 8)
+        elif tipo == "ouvi":
+            self.recado, self.recado_fim = self.cabe(f"Ouvi: {texto}", CONTINUE, do_fim=True), ""
+            self.recado_ate, self.parcial = time.monotonic() + PELA_METADE_S, True
+            return
         elif tipo in ("fala", "resultado"):
             if tipo == "resultado":
                 if self.recado and time.monotonic() < self.recado_ate:
@@ -868,17 +958,20 @@ class Popup:
         elif not (pausado.is_set() and tipo in ("ouvindo", "fazendo", "carregando")):
             self.estado, self.detalhe = tipo, texto
             self.atravessa(tipo == "fazendo")
+            if self.parcial:
+                self.recado_ate = 0.0  # a fala fechou: já não dá para continuar
+        self.parcial = False
 
-    detalhe = ""
+    detalhe, parcial = "", False
 
-    def cabe(self, texto: str, fim: str = "") -> str:
-        """Encurta o texto até caber na linha, sem cortar o fim (é nele que
-        aparece a tecla que autoriza)."""
+    def cabe(self, texto: str, fim: str = "", do_fim: bool = False) -> str:
+        """Encurta o texto até caber na linha, sem cortar o `fim` (é nele que
+        aparece a tecla que autoriza). `do_fim`: ficam as últimas palavras."""
         largura = lambda t: self.fonte.measure(t + fim)  # noqa: E731
         if largura(texto) > self.L - 58:
             while texto and largura(texto + "...") > self.L - 58:
-                texto = texto[:-1]
-            texto += "..."
+                texto = texto[1:] if do_fim else texto[:-1]
+            texto = "..." + texto if do_fim else texto + "..."
         return texto + fim
 
     def quebra(self, texto: str) -> str:
@@ -899,7 +992,10 @@ class Popup:
         elif self.recado and time.monotonic() < self.recado_ate:
             linha = self.cabe(self.recado, self.recado_fim) if self.recado_fim else self.quebra(self.recado)
         elif self.estado == "ouvindo" and anki.na_frente():
-            linha = f'Diga: "Mostrar resposta", "Errei", "Clica em bom"   |   {self.tecla} pausa'
+            ajuda = 'Diga: "Mostrar resposta", "Errei", "Clica em bom"'
+            if ligeiro.is_set() and (combinei := avalia.combinado() or time.monotonic() % 16 > 8):
+                ajuda = COMO_CORRIGIR if combinei is True else "Pode responder: eu viro o cartão e dou a nota"
+            linha = f"{ajuda}   |   {self.tecla} pausa"
         elif self.estado == "ouvindo":
             linha = f'Diga: "{DICAS[int(time.monotonic() // 8) % len(DICAS)]}"   |   {self.tecla} pausa'
         elif self.estado == "pausado":

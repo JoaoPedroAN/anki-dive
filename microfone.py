@@ -28,15 +28,20 @@ from freefall.audio.vad import EnergyVAD, VADEvent
 
 RATE, JANELA = 16_000, 512  # o Silero julga de 32 em 32 ms; os números abaixo são contados nessas janelas
 VOZ, SEGUE = 0.5, 0.35  # chance de ser voz para começar e para continuar uma fala
-INICIO, FIM, LIMITE = 3, 16, 625  # 0,1 s de voz abre; 0,5 s sem voz fecha; 20 s é o máximo
+INICIO, LIMITE = 3, 1250  # 0,1 s de voz abre; 40 s é o máximo
+ESPERA_S = 3.0  # silêncio que fecha a fala enquanto não se sabe o que foi dito; depois, `paciencia` diz
+PAUSA_MS, PAUSA_LONGA_MS, LONGA = 200, 450, 250  # silêncio que já faz transcrever; em fala de mais de 8 s, mais
 ANTES, DEPOIS = 7, 6  # o que vai junto antes da primeira e depois da última janela com voz
 FUNDO_DB = 20  # voz tão mais fraca que a da pessoa é conversa ao fundo
+ECO_DB = 8  # enquanto o computador lê em voz alta, o som fraco vale menos ainda: é o eco da leitura
 TETO, VOLTA = 0.9, 1.0004  # nenhuma amostra passa do teto; o volume volta 6 dB por minuto
 GUARDA = 150  # 5 s de som esperam por quem ouve, de um pedido para o outro
 CONFERE_S = 2.0
 MODELO, CERTO = "silero_vad.onnx", "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
 
 ao_trocar = lambda nome: None  # noqa: E731  (o pop-up avisa a pessoa)
+tocando = lambda: False  # noqa: E731  (a voz do computador está soando agora?)
+paciencia = lambda texto: ESPERA_S  # noqa: E731  (pelo que foi dito, quantos segundos de silêncio encerram a fala)
 
 
 # ------------------------------------------------------------ há voz?
@@ -73,11 +78,16 @@ class Ouvinte:
         self.fala: list = []  # (som, volume se houver voz) de cada janela da fala aberta
         self.fortes: list = []  # os 4 maiores volumes dela: um estalo só não conta
         self.com_voz, self.quieto = False, 0  # há voz nesta janela? há quantas a pessoa se calou?
+        self.espera = ESPERA_S  # quantos segundos calada encerram esta fala
+        self.desde = 0.0  # quando a última fala começou
+        self.anuncia = False  # quem ouve chegou no meio da fala e não soube que ela começou
+        self.fechada = False  # a fala que acabou de fechar ainda está sendo entendida
+        self.limpas = 0  # quantas janelas de voz da última fala vieram sem o computador falando
 
     def feed(self, pcm: bytes, *, emit_speech: bool = True) -> list[VADEvent]:
         dados, passo, eventos = self.resto + pcm, 2 * JANELA, []
         inteiro = len(dados) // passo * passo
-        self.resto = dados[inteiro:]
+        self.resto, self.fechada = dados[inteiro:], False  # o som seguinte só vem depois de ela ser entendida
         for i in range(0, inteiro, passo):
             eventos += self._janela(dados[i : i + passo])
         return eventos + ([VADEvent("speech", self.utterance())] if emit_speech and self.fala else [])
@@ -87,33 +97,46 @@ class Ouvinte:
         chance, antes = self.silero.chance(onda), self.com_voz
         # O volume como chegou, antes de baixado para não estourar.
         volume = 10 * math.log10(float((onda**2).mean()) / self.ganho**2 + 1e-12)
-        self.com_voz = chance >= (SEGUE if self.fala else VOZ) and (not self.fala or volume >= self.fortes[-1] - FUNDO_DB)
-        janela = som, volume if self.com_voz else None
+        eco = tocando()
+        vale = volume - (ECO_DB if eco else 0)
+        self.com_voz = chance >= (SEGUE if self.fala else VOZ) and (not self.fala or vale >= self.fortes[-1] - FUNDO_DB)
+        janela = som, vale if self.com_voz else None
         if not self.fala:
             self.antes.append(janela)
             if sum(v is not None for _, v in list(self.antes)[-INICIO - 1 :]) < INICIO:
                 return []
-            self.fala, self.quieto = list(self.antes), 0
+            self.fala, self.quieto, self.espera, self.desde = list(self.antes), 0, ESPERA_S, time.monotonic() - 0.1
             self.fortes = heapq.nlargest(4, (v for _, v in self.antes if v is not None))
             self.antes.clear()
+            self.anuncia, self.limpas = False, 0
             return [VADEvent("start")]
         self.fala.append(janela)
         self.quieto = 0 if self.com_voz and antes else self.quieto + 1  # uma janela só, no silêncio, é estalo
+        if not self.quieto:
+            self.espera = ESPERA_S  # voltou a falar: o que foi decidido na pausa não vale mais
         if self.com_voz:
             self.fortes = heapq.nlargest(4, [*self.fortes, volume])
-        return self.flush() if self.quieto >= FIM or len(self.fala) >= LIMITE else []
+            self.limpas += not eco
+        chegou, self.anuncia = [VADEvent("start")] if self.anuncia else [], False
+        return chegou + (self.flush() if self.quieto * JANELA >= self.espera * RATE or len(self.fala) >= LIMITE else [])
+
+    def primeira(self) -> int:
+        """A janela em que a fala começa mesmo, sem a leitura ou a conversa ao fundo que veio antes."""
+        return max(0, next((i for i, (_, v) in enumerate(self.fala) if v is not None and v >= self.fortes[-1] - FUNDO_DB), 0) - ANTES)
 
     def utterance(self) -> bytes:
-        """A fala aberta até aqui, sem a conversa ao fundo que veio antes ou depois."""
+        """A fala aberta até aqui, sem o que veio antes ou depois dela."""
         com_voz = [i for i, (_, v) in enumerate(self.fala) if v is not None and v >= self.fortes[-1] - FUNDO_DB]
-        return b"".join(som for som, _ in self.fala[max(0, com_voz[0] - ANTES) : com_voz[-1] + 1 + DEPOIS]) if com_voz else b""
+        return b"".join(som for som, _ in self.fala[self.primeira() : com_voz[-1] + 1 + DEPOIS]) if com_voz else b""
 
     def flush(self) -> list[VADEvent]:
         if not self.fala:
             return []
         som, volume = self.utterance(), self.fortes[-1]
-        self.fala, self.com_voz = [], False
-        print(f"fala de {len(som) / 2 / RATE:.1f} s, volume {volume:.0f} dB, baixado {-20 * math.log10(self.ganho):.0f} dB")
+        self.desde += self.primeira() * JANELA / RATE
+        self.fala, self.com_voz, self.fechada = [], False, True
+        print(f"fala de {len(som) / 2 / RATE:.1f} s, fechada com {self.quieto * JANELA / RATE:.1f} s de silêncio, volume {volume:.0f} dB, "
+              f"baixado {-20 * math.log10(self.ganho):.0f} dB")  # fmt: skip
         return [VADEvent("end", som)]
 
     def esquece(self) -> None:
@@ -125,12 +148,34 @@ class Ouvinte:
 
 @dataclass
 class Adianta(EarlyTranscriber):
-    """Começa a transcrever já na pausa do fim da fala, sem esperar ela fechar."""
+    """Transcreve já na pausa, sem esperar a fala fechar, e pelo que foi dito
+    decide quanto esperar: "mostrar resposta" fecha na hora; quem para no meio de
+    uma resposta tem tempo de lembrar do resto."""
 
-    pause_ms: int = 200
+    pause_ms: int = PAUSA_MS
 
     def _level(self, window: bytes) -> str:
         return super()._level(window) if ouvinte is None else "quiet" if ouvinte.quieto else "voice"
+
+    def feed(self, chunk: bytes, audio) -> None:
+        if ouvinte is not None:
+            self._heard = True  # quem diz se há voz é o Silero, e ele já disse
+            # Refazer uma transcrição longa a cada respiro atrasaria a última.
+            self.pause_ms = PAUSA_LONGA_MS if len(ouvinte.fala) - ouvinte.primeira() > LONGA else PAUSA_MS
+        super().feed(chunk, audio)
+
+    def _start(self, pcm: bytes) -> None:
+        super()._start(pcm)
+        if ouvinte is not None and self._task is not None:
+            self._decisao = asyncio.get_running_loop().create_task(self._decide(self._task))
+
+    async def _decide(self, transcricao: asyncio.Task) -> None:
+        await asyncio.wait({transcricao})
+        if transcricao.cancelled() or transcricao.exception():
+            return
+        segundos = await asyncio.to_thread(paciencia, voice.clean_transcript(transcricao.result()))
+        if self._task is transcricao and self._valid:  # não voltou a falar enquanto isso
+            ouvinte.espera = segundos
 
 
 # ------------------------------------------------------------ o aparelho
@@ -256,7 +301,34 @@ async def blocos(rate: int = RATE, chunk_ms: int = 32):
             await asyncio.wait_for(novo.wait(), CONFERE_S)
 
 
+def desde() -> float | None:
+    """Quando a pessoa começou a última fala. None sem o Silero."""
+    return ouvinte and ouvinte.desde + (ouvinte.primeira() * JANELA / RATE if ouvinte.fala else 0)
+
+
+def volume() -> float:
+    """O volume da última fala, em dB: perto do microfone, de -25 para cima."""
+    return ouvinte.fortes[-1] if ouvinte and ouvinte.fortes else 0.0
+
+
+def limpa() -> float:
+    """Quantos segundos de voz da última fala vieram sem o computador falando."""
+    return ouvinte.limpas * JANELA / RATE if ouvinte else 0.0
+
+
+def falando() -> bool:
+    """A pessoa está no meio de uma fala, ou o que ela disse ainda está sendo entendido?"""
+    return bool(ouvinte and (ouvinte.fala or ouvinte.fechada))
+
+
+def _escuta(rate: int = RATE):
+    if ouvinte is None:
+        return EnergyVAD(rate=rate)
+    ouvinte.anuncia = bool(ouvinte.fala)  # a pessoa já falava quando este pedido começou a ouvir
+    return ouvinte
+
+
 def instala() -> None:
     freefall.audio.mic_chunks = blocos
-    voice.EnergyVAD = lambda rate=RATE: ouvinte or EnergyVAD(rate=rate)
+    voice.EnergyVAD = _escuta
     voice.EarlyTranscriber = Adianta

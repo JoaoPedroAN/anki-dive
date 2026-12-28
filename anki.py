@@ -225,6 +225,16 @@ def texto(html: str, resposta: bool = False) -> str:
     return "\n".join(li for li in linhas if li)
 
 
+def dois_lados() -> tuple[tuple, str, str]:
+    """(marca, pergunta, resposta) do cartão na tela, sem virar nada. A marca é a
+    mesma nos dois lados e muda quando a nota é dada."""
+    d = chama("gui_current_card", include_answer=True)
+    info = d.get("cardInfo") or {}
+    if d.get("advancing") or not info:
+        return (), "", ""
+    return (info.get("cardId"), d.get("answered_count")), texto(info.get("question") or ""), texto(info.get("answer") or "", True)
+
+
 def cartao(resposta: bool = False) -> tuple[tuple, str]:
     """(marca, texto) do cartão na tela. A marca muda a cada cartão ou nota."""
     d = chama("gui_current_card", include_answer=resposta)

@@ -99,6 +99,8 @@ class Voz:
         self.edge = self.servidor = None
         self.id, self.pedida, self.fim = 0, 0.0, 0.0  # fim: quando parou de falar
         self.falando, self.volume = False, 1.0
+        self.texto = ""  # o que está lendo, ou leu por último
+        self.ja_falam = lambda: False  # a pessoa já está falando? então não falo por cima
 
     # -------------------------------------------------------- página e Edge
     def _serve(self) -> None:
@@ -192,7 +194,7 @@ class Voz:
         frases = partes(pronuncia(texto))
         if not frases or not self.abre():
             return False
-        self.id, self.falando, self.pedida = self.id + 1, True, time.monotonic()
+        self.id, self.falando, self.pedida, self.texto = self.id + 1, True, time.monotonic(), texto
         self.ordens.put({"id": self.id, "partes": frases, "voz": self.nome, "ritmo": RITMO, "volume": self.volume})
         threading.Timer(12, self._demorou, (self.id,)).start()
         return True
@@ -215,12 +217,18 @@ class Voz:
         if "comecou" in aviso:
             print(f"voz: começou em {time.monotonic() - self.pedida:.2f} s")
             self.pedida = 0.0
+            if self.ja_falam():
+                self.para()
         elif "acabou" in aviso:
             self._parou()
         elif self.falando:
             print(f"voz: {aviso.get('erro')}")
             self.para()
             self.ao_avisar("A voz não respondeu. Ela precisa de internet.")
+
+    def soando(self) -> bool:
+        """Sai som agora? O fim chega um pouco antes de o som acabar."""
+        return self.falando and not self.pedida or time.monotonic() < self.fim + 0.3
 
     def cobre(self, inicio: float) -> bool:
         """A própria voz soava desde `inicio`? Então o microfone pode ter

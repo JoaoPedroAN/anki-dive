@@ -63,6 +63,8 @@ CONVERSA = np.tile(fala("nada - eletrocardiograma (fa).wav", 0), 12)
 
 
 class Falas(unittest.TestCase):
+    """Onde a fala começa e acaba, com meio segundo de espera: o ruído não pode esticar nada."""
+
     @classmethod
     def setUpClass(cls):
         microfone.prepara()
@@ -70,6 +72,9 @@ class Falas(unittest.TestCase):
     def setUp(self):
         self.assertIsNotNone(microfone.ouvinte, "sem o Silero")
         microfone.ouvinte.esquece()
+        p = mock.patch.object(microfone, "ESPERA_S", 0.5)
+        p.start()
+        self.addCleanup(p.stop)
 
     def ouve(self, som):
         """(quando fechou, duração) de cada gravação."""
@@ -111,9 +116,9 @@ class Falas(unittest.TestCase):
         (quando, dura), = [x for x in self.ouve(som) if fim < x[0] < fim + 1]
         self.assertTrue(quando - fim < 0.62 and dura < 2.2, (quando - fim, dura))
 
-    def test_fala_sem_fim_e_cortada_aos_20_s(self):
-        quando, dura = self.ouve(np.concatenate([CONVERSA, CONVERSA]))[0]
-        self.assertTrue(19 < quando < 21 and 19 < dura <= 20, (quando, dura))
+    def test_fala_sem_fim_e_cortada_aos_40_s(self):
+        quando, dura = self.ouve(np.concatenate([CONVERSA] * 4))[0]
+        self.assertTrue(39 < quando < 41 and 39 < dura <= 40, (quando, dura))
 
     def test_fala_no_meio_da_troca_de_pedido_nao_se_perde(self):
         """Cada pedido recomeça a escuta. O que estava sendo dito continua."""
@@ -167,6 +172,38 @@ class Falas(unittest.TestCase):
             microfone.ouvinte.feed((np.ones(2 * JANELA) * 9000).astype(np.int16).tobytes(), emit_speech=False)
         self.assertEqual(microfone.ouvinte.quieto, antes + 2)
 
+    def test_sei_quando_a_pessoa_ainda_esta_falando(self):
+        """A nota de um cartão espera quem ainda fala, e também a fala que acabou de
+        fechar e ainda não foi entendida."""
+        self.ouve(cena(2.5, (2, MOSTRAR[: RATE // 2])))
+        self.assertTrue(microfone.falando())
+        microfone.ouvinte.flush()
+        self.assertTrue(microfone.falando())
+        self.ouve(sala(0.5))
+        self.assertFalse(microfone.falando())
+
+    def test_a_leitura_em_voz_alta_sai_da_frente_da_resposta(self):
+        """O microfone ouve o computador lendo a pergunta, e a pessoa responde logo depois.
+        Sem separar os dois, a resposta saía misturada com a pergunta e era descartada."""
+        a, b = len(MOSTRAR) / RATE, len(BOM) / RATE
+        som = cena(1 + a + b + 1.5, (1, MOSTRAR * 10 ** (-18 / 20)), (1 + a - 0.1, BOM), meio=-55)
+        janela = [0]
+        with mock.patch.object(microfone, "tocando", lambda: 1 <= janela[0] * JANELA / RATE < 1 + a):
+            def conta(som_da_janela, original=microfone.Ouvinte._janela):
+                janela[0] += 1
+                return original(microfone.ouvinte, som_da_janela)
+
+            with mock.patch.object(microfone.ouvinte, "_janela", conta):
+                ligou = microfone.time.monotonic()
+                (_, dura), = self.ouve(som)
+        self.assertLess(dura, b + 0.6, "só a resposta")
+        self.assertGreater(microfone.desde() - ligou, a - 0.6, "e ela começou quando a pessoa falou, não quando a leitura começou")
+        self.assertGreater(microfone.limpa(), 0.4)
+        self.ouve(cena(1 + a + 1.5, (1, MOSTRAR * 10 ** (-18 / 20)), meio=-55))
+        with mock.patch.object(microfone, "tocando", lambda: True):
+            self.ouve(cena(1 + a + 1.5, (1, MOSTRAR * 10 ** (-18 / 20)), meio=-55))
+        self.assertEqual(microfone.limpa(), 0, "só a leitura: nada disso foi a pessoa")
+
     def test_sem_o_silero_vale_o_detector_do_freefall(self):
         with mock.patch.multiple(microfone, ouvinte=None, Silero=mock.Mock(side_effect=OSError("faltou"))), \
              mock.patch.multiple(voice, EnergyVAD=None, EarlyTranscriber=None), mock.patch.object(microfone.freefall.audio, "mic_chunks"):  # fmt: skip
@@ -174,6 +211,126 @@ class Falas(unittest.TestCase):
             microfone.instala()
             self.assertIsInstance(voice.EnergyVAD(rate=RATE), EnergyVAD)
             self.assertEqual(voice.EarlyTranscriber(None, RATE)._level(b"\0\0" * 480), "quiet")
+
+
+class Pausas(unittest.TestCase):
+    """A escuta inteira do Freefall. O que já foi dito decide quanto silêncio encerra a fala."""
+
+    A, B = len(MOSTRAR) / RATE, len(BOM) / RATE  # duas falas quaisquer, aqui os dois pedaços de uma resposta
+
+    @classmethod
+    def setUpClass(cls):
+        microfone.prepara()
+
+    def setUp(self):
+        microfone.ouvinte.esquece()
+
+    def escuta(self, sons, textos, falhas=0):
+        """[(segundo em que fechou, texto)]. `sons`: um trecho por pedido que ouve.
+        `textos`: {texto: (duração a partir da qual o reconhecedor o escreve, segundos
+        de paciência, segundo em que a transcrição fica pronta)}. `falhas`: quantas
+        das primeiras vezes ele dá erro."""
+        agora, fins, self.pedidas = [0.0], [], []
+
+        async def transcribe(pcm, rate):
+            dura = len(pcm) / 2 / RATE
+            self.pedidas.append(dura)
+            if len(self.pedidas) <= falhas:
+                raise OSError("falhou")
+            texto = [t for t, x in textos.items() if dura >= x[0]][-1]
+            for _ in range(5000):  # com a fala fechada o relógio daqui não anda
+                if agora[0] >= (*textos[texto], 0)[2]:
+                    break
+                await asyncio.sleep(0)
+            return texto
+
+        async def janelas(som):
+            pcm = (np.clip(som, -1, 1) * 32767).astype(np.int16)
+            for i in range(0, len(pcm) - JANELA + 1, JANELA):
+                agora[0] += JANELA / RATE
+                yield pcm[i : i + JANELA].tobytes(), RATE
+                for _ in range(8):
+                    await asyncio.sleep(0)
+
+        async def aqui_mesmo(f, *a):
+            return f(*a)
+
+        with mock.patch.multiple(voice, EnergyVAD=microfone._escuta, EarlyTranscriber=microfone.Adianta), \
+             mock.patch.object(microfone, "paciencia", lambda t: textos[t][1]), mock.patch.object(asyncio, "to_thread", aqui_mesmo), \
+             mock.patch.object(microfone.Ouvinte, "flush", self.sem_fim(microfone.Ouvinte.flush, len(sons))):  # fmt: skip
+            for som in sons:
+                cano = voice.VoicePipeline(NS(transcribe=transcribe), None, partial_every_s=1e9, early=True)
+                cano.on_final = lambda texto: fins.append((round(agora[0], 2), texto))
+                asyncio.run(cano.run(janelas(som)))
+        return fins
+
+    @staticmethod
+    def sem_fim(flush, pedidos):
+        """O Freefall encerra a fala quando o som acaba; aqui o microfone nunca acaba."""
+        return lambda ouvinte: flush(ouvinte) if ouvinte.quieto or len(ouvinte.fala) >= microfone.LIMITE else []
+
+    def resposta(self, pausa, sobra=4.0, meio=-43):
+        return cena(1 + self.A + pausa + self.B + sobra, (1, MOSTRAR), (1 + self.A + pausa, BOM), meio=meio), 1 + self.A + pausa + self.B
+
+    def test_pausa_para_lembrar_nao_corta_a_resposta(self):
+        """O defeito de 28/12/2026: a fala fechava com 0,5 s de silêncio, e 1 em cada 5 respostas chegava pela metade."""
+        inteira = {"Ceftriaxona e": (0, 3.0), "Ceftriaxona e azitromicina.": (self.A + 0.9, 1.6)}
+        for pausa in (0.7, 0.9, 1.5):
+            som, fim = self.resposta(pausa)
+            (quando, texto), = self.escuta([som], inteira)
+            self.assertEqual(texto, "Ceftriaxona e azitromicina.")
+            self.assertTrue(1.5 < quando - fim < 1.95, (pausa, quando - fim))
+        som, _ = self.resposta(2.3)
+        self.assertEqual(len(self.escuta([som], inteira)), 1, 'terminou em "e": espera mais')
+
+    def test_comando_inteiro_nao_espera(self):
+        for pausa, esperado in ((3.0, 2), (0.9, 2)):
+            som, fim = self.resposta(pausa)
+            fins = self.escuta([som], {"Mostrar resposta.": (0, 0.0)})
+            self.assertEqual(len(fins), esperado)
+            self.assertTrue(0.15 < fins[0][0] - (1 + self.A) < 0.5 and fins[1][0] - fim < 0.5, fins)
+
+    def test_ruido_no_silencio_nao_prende_a_resposta(self):
+        for meio in (-43, -60):
+            som, fim = self.resposta(0.8, 6, meio)
+            (quando, _), = self.escuta([som], {"Uma": (0, 1.6), "Uma e outra": (self.A + 0.9, 1.6)})
+            self.assertLess(quando - fim, 2.3, meio)
+
+    def test_decisao_que_chega_tarde_nao_vale_para_o_que_foi_dito_depois(self):
+        """A transcrição do começo só fica pronta quando a pessoa já continuou, ou já acabou."""
+        som, fim = self.resposta(0.7)
+        for pronta in (fim - self.B + 0.3, fim + 0.1):
+            (quando, texto), = self.escuta([som], {"Bom": (0, 0.0, pronta), "Bom prognóstico": (self.A + 0.9, 1.0)})
+            self.assertEqual(texto, "Bom prognóstico")
+            self.assertTrue(0.9 < quando - fim < 1.4, (pronta, quando - fim))
+
+    def test_quem_volta_a_falar_ganha_tempo_de_novo(self):
+        """ "Abre o Word" fecharia em 0,5 s. Se veio mais, vale o que for decidido sobre a frase nova."""
+        som, fim = self.resposta(0.4)
+        (quando, _), = self.escuta([som], {"Abre o Word": (0, 0.5), "Abre o Word e": (self.A + 0.6, 2.0, fim + 1.0)})
+        self.assertTrue(1.9 < quando - fim < 2.4, quando - fim)
+
+    def test_sem_transcricao_a_fala_fecha_em_3_s(self):
+        som, fim = self.resposta(0.7)
+        (quando, _), = self.escuta([som], {"Qualquer coisa": (0, 1.0)}, falhas=2)
+        self.assertTrue(2.9 < quando - fim < 3.4, quando - fim)
+
+    def test_fala_que_ja_vinha_do_pedido_anterior_tambem_e_adiantada(self):
+        """Cada pedido recomeça a escuta. O Freefall não sabia da fala aberta, e o comando esperava os 3 s."""
+        som = cena(2 + self.A + 4, (2, MOSTRAR))
+        corte = int(2.5 * RATE) // JANELA * JANELA
+        (quando, _), = self.escuta([som[:corte], som[corte:]], {"Mostrar resposta.": (0, 0.0)})
+        self.assertLess(quando - (2 + self.A), 0.6)
+
+    def test_resposta_comprida_nao_e_transcrita_a_cada_respiro(self):
+        """Refazer 10 s de fala a cada pausa de 0,3 s atrasaria a transcrição final."""
+        pedacos, t = [], 1.0
+        while t < 14:
+            pedacos.append((t, MOSTRAR))
+            t += self.A + 0.28
+        self.escuta([cena(t + 3, *pedacos)], {"Uma": (0, 1.6)})
+        longas = [d for d in self.pedidas if d > 8.5]
+        self.assertEqual(len(longas), 1, self.pedidas)
 
 
 class Som(unittest.TestCase):
