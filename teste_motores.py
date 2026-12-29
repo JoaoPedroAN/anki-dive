@@ -22,6 +22,7 @@ import freefall.capture.backends as cb  # noqa: E402
 import freefall.cli as cli  # noqa: E402
 from freefall import safety  # noqa: E402
 from freefall.act.quartz import DryRunBackend  # noqa: E402
+from freefall.audio import local_speech  # noqa: E402
 from freefall.capture.ring import FrameRing  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -358,6 +359,19 @@ class Fluxo(unittest.TestCase):
             self.assertIn("Standing rules", enviado)
         self.assertEqual(motores.conversa.combinados(), [regra])
 
+    def pela_voz(self, pedido, *lotes, ouvindo=0.6, ao_pedir=lambda: None, **k):
+        """Como `roda`, mas o pedido chega pelo microfone, depois de um tempo só ouvindo."""
+
+        async def voz(*a):
+            await asyncio.sleep(ouvindo)
+            ao_pedir()
+            return pedido
+
+        rapido.trocou.clear()  # como em ciclo
+        with mock.patch.object(rapido, "_voz_original", voz), mock.patch.object(local_speech, "problem", lambda espec: ""), \
+             mock.patch.object(self, "linha", lambda motor, _: rapido.argumentos(motor, True)):  # fmt: skip
+            return self.roda(pedido, *lotes, **k)
+
     # -------------------------------------------- cartão corrigido em uma ida
     REGRA = "Quando eu responder, mostra a resposta e dá a nota"
 
@@ -650,6 +664,52 @@ class Fluxo(unittest.TestCase):
     def apagada(n):
         raise OSError("tela bloqueada")
 
+    def test_so_ouvindo_nao_fotografa(self):
+        """Eram 4 fotos por segundo sem ninguém pedir nada."""
+        ouvindo, fotos = [], self.fotografa(lambda n: self.ANTIGA)
+        self.pela_voz("Abra a calculadora", ABRE, foco=BUSCA, ao_pedir=lambda: ouvindo.append(len(fotos)))
+        self.assertEqual((ouvindo, len(fotos) > 0), ([0], True))
+
+    def test_o_pedido_ve_a_janela_de_agora_e_nao_a_de_antes(self):
+        """A pessoa troca de janela e já pede: uma foto de um instante atrás mostraria a outra."""
+        for chatgpt in (True, False):
+            self.cor = self.ANTIGA
+            self.fotografa(lambda n: self.cor)
+            troca = lambda: setattr(self, "cor", self.NOVA)  # noqa: E731
+            feitas = self.pela_voz("Abra a calculadora", [*ABRE, 'done "ok"'], ao_pedir=troca, foco=BUSCA, chatgpt=chatgpt)[0]
+            self.assertEqual((self.cor_de(Roteiro.viu), feitas[:3]), (self.NOVA, ABRE), chatgpt)
+
+    def test_pedido_que_passa_para_a_proxima_assinatura_tem_foto_nova(self):
+        self.addCleanup(setattr, rapido, "pendente", "")
+        self.cor = self.ANTIGA
+        fotos = self.fotografa(lambda n: self.cor)
+        with mock.patch.object(Roteiro, "pede", mock.AsyncMock(return_value=agentes.Fim(False, "usage limit"))) as pede:
+            self.assertIn("result: error", self.pela_voz("Abra a calculadora", ouvindo=0)[3])
+        self.assertEqual(self.cor_de(pede.call_args[0][1]), self.ANTIGA)
+        self.cor, rapido.pendente, antes = self.NOVA, "Abra a calculadora", len(fotos)
+        self.assertEqual(self.pela_voz("", ABRE, foco=BUSCA)[0], ABRE)
+        self.assertEqual((self.cor_de(Roteiro.viu), len(fotos) > antes), (self.NOVA, True))
+
+    def test_nota_do_cartao_nao_fotografa_e_se_precisar_da_tela_a_foto_e_do_cartao_ja_virado(self):
+        fotos = self.fotografa(lambda n: self.ANTIGA if self.lado == "pergunta" else self.NOVA)
+        self.assertEqual(self.corrige("Ceftriaxona.", "NOTA: Difícil\nFRASE: Faltou a azitromicina.")[0], ["mostrar", "difícil"])
+        self.assertEqual(fotos, [])
+        self.assertEqual(self.corrige("O que é isso?", "NOTA: tela\nFRASE: ok", lotes=[["press 3"]])[0], ["mostrar"])
+        self.assertEqual((fotos[0] > self.quando[0], self.cor_de(Roteiro.viu)), (True, self.NOVA))
+
+    def test_pausa_enquanto_a_tela_nao_da_imagem_vale_na_hora(self):
+        """Com o Claude, a pausa só valia quando os 5 s de espera pela primeira foto acabavam. E o programa dele fecha."""
+        for chatgpt in (True, False):
+            Roteiro.viu = None
+            self.fotografa(self.apagada)
+            self.pausa_em(0.4)
+            with mock.patch.object(Roteiro, "fecha") as fecha:
+                saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=chatgpt)[3]
+            self.assertLess(time.monotonic() - self.pausou, 1.0, chatgpt)
+            self.assertRegex(saida, "result: stopped .*pausado")
+            self.assertEqual((Roteiro.viu, fecha.called), (None, not chatgpt))
+            rapido.pausa(False)
+
     def test_as_fotos_continuam_durante_a_tarefa(self):
         """São elas que dizem se a tela mudou depois de cada ação, e quando foi a última vez que se olhou."""
         for chatgpt in (True, False):
@@ -706,8 +766,9 @@ class Fluxo(unittest.TestCase):
         self.espera_pela_foto(0.4)
         for chatgpt, erro in ((True, "no frames captured"), (False, "sem imagem da tela")):
             fotos, Roteiro.viu = self.fotografa(self.apagada), None
-            feitas, _, falas, saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=chatgpt)
-            self.assertEqual((feitas, falas, Roteiro.viu), ([], [], None), chatgpt)
+            with mock.patch.object(Roteiro, "fecha") as fecha:
+                feitas, _, falas, saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=chatgpt)
+            self.assertEqual((feitas, falas, Roteiro.viu, fecha.called), ([], [], None, not chatgpt), chatgpt)
             self.assertRegex(saida, f"result: error .*{erro}")
             self.assertGreaterEqual(len(fotos), 2, "tenta de novo, porque a tela pode voltar")
 
