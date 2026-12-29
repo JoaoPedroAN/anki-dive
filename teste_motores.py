@@ -22,6 +22,7 @@ import freefall.capture.backends as cb  # noqa: E402
 import freefall.cli as cli  # noqa: E402
 from freefall import safety  # noqa: E402
 from freefall.act.quartz import DryRunBackend  # noqa: E402
+from freefall.capture.ring import FrameRing  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import agentes  # noqa: E402
@@ -70,7 +71,7 @@ class Roteiro(agentes.Agente):
     """Agente que segue um roteiro: cada lista de linhas é uma chamada."""
 
     programa = pasta = "roteiro"
-    lotes, respostas, mexeu, no_meio, no_fim = [], [], False, "", ""
+    lotes, respostas, mexeu, no_meio, no_fim, viu = [], [], False, "", "", None  # `viu`: a imagem que veio com o pedido
     notas, perguntas, trava = [], [], 0.0  # o que ele responde quando só pedem a nota de um cartão
 
     async def abre(self):
@@ -82,7 +83,7 @@ class Roteiro(agentes.Agente):
             type(self).perguntas.append(texto)
             nota = type(self).notas.pop(0)
             return agentes.Fim(True, nota() if callable(nota) else nota)
-        maos, type(self).pedido = self.ponte.maos, texto
+        maos, type(self).pedido, type(self).viu = self.ponte.maos, texto, jpeg
         for lote in type(self).lotes:
             if type(self).mexeu:
                 maos.cerebro.interrupt("user mouse")
@@ -118,6 +119,7 @@ class Fluxo(unittest.TestCase):
             cls.addClassCleanup(p.stop)
 
     ao_fazer = feitas = escreve = None
+    linha = lambda self, motor, pedido: ["run", "--text", pedido, "--provider", motor, "--decider", "local", "--quiet", "--live", "--yes-live"]  # noqa: E731
 
     def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente="", pensa="", ao_falar=lambda t: None):
         """Devolve (linhas que rodaram, perguntas feitas, falas, saída)."""
@@ -141,7 +143,7 @@ class Fluxo(unittest.TestCase):
                 self.ao_fazer(cmd.raw)
 
         async def escreve(provedor, mensagens, **k):
-            self.mensagens = mensagens
+            self.mensagens, Roteiro.viu = mensagens, k["images"][-1].jpeg
             for lote in lotes:
                 for linha in lote:
                     yield linha + "\n"
@@ -155,7 +157,7 @@ class Fluxo(unittest.TestCase):
              mock.patch.object(motores.Cerebro, "_dispatch", dispatch), mock.patch.object(motores.Cerebro, "_run", tarefa), \
              mock.patch.object(motores, "ao_falar", lambda t: (falas.append(t), ao_falar(t))), \
              mock.patch.object(motores.chatgpt.ChatGPTProvider, "stream", escreve), contextlib.redirect_stdout(saida):  # fmt: skip
-            cli.main(["run", "--text", pedido, "--provider", motor, "--decider", "local", "--quiet", "--live", "--yes-live"])
+            cli.main(self.linha(motor, pedido))
         perguntas = []
         while not rapido.avisos.empty():
             tipo, texto = rapido.avisos.get()
@@ -620,6 +622,99 @@ class Fluxo(unittest.TestCase):
         self.assertEqual(([b for b in apertou if b != "mostrar"], falas), ([], []))
         rapido.pausa(False)
         self.assertEqual(self.corrige("Ceftriaxona e azitromicina.", lado="resposta")[0], ["bom"], "o cartão já virado ainda espera a nota")
+
+    # -------------------------------------------------------- as fotos da tela
+    ANTIGA, NOVA = (200, 30, 30), (30, 30, 200)  # a cor da tela diz qual janela a foto mostra
+
+    def fotografa(self, tela):
+        """Cada foto tem a cor que `tela(quantas já foram)` disser, se ela não falhar. Devolve quando cada uma foi pedida."""
+        fotos = []
+
+        def grab(_, *a):
+            fotos.append(time.monotonic())
+            return Image.new("RGB", (640, 360), tela(len(fotos)))
+
+        p = mock.patch.object(Tela, "grab", grab)
+        p.start()
+        self.addCleanup(p.stop)
+        return fotos
+
+    def espera_pela_foto(self, segundos):
+        """No lugar dos 5 s que o pedido espera pela primeira foto."""
+        original = FrameRing.wait_first
+        p = mock.patch.object(FrameRing, "wait_first", lambda anel, timeout: original(anel, segundos))
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def apagada(n):
+        raise OSError("tela bloqueada")
+
+    def test_as_fotos_continuam_durante_a_tarefa(self):
+        """São elas que dizem se a tela mudou depois de cada ação, e quando foi a última vez que se olhou."""
+        for chatgpt in (True, False):
+            visto = {}
+
+            async def pensa(anel):
+                visto["antes"], visto["foto"] = anel.changes, anel.newest()
+                await asyncio.sleep(0.6)
+                visto["conferida"] = visto["foto"].meta["verified_t"] - visto["foto"].t  # tela igual: não há foto nova, mas ela foi olhada
+                self.cor = self.NOVA
+                await asyncio.sleep(0.4)
+                visto["depois"], visto["cor"] = anel.changes, self.cor_de(anel.newest().jpeg)
+
+            async def escreve(provedor, mensagens, **k):
+                await pensa(rapido.cerebro.ring)
+                yield 'done "ok"\n'
+
+            async def pede(agente, texto, jpeg):
+                await pensa(agente.ponte.maos.cerebro.ring)
+                return agentes.Fim(True, "Pronto.")
+
+            self.cor, self.escreve = self.ANTIGA, escreve
+            self.addCleanup(setattr, self, "escreve", None)
+            fotos = self.fotografa(lambda n: self.cor)
+            with mock.patch.object(Roteiro, "pede", pede):
+                self.roda("O que é isso?", chatgpt=chatgpt)
+            self.assertGreaterEqual(visto["conferida"], 0.2)
+            self.assertEqual((visto["depois"] - visto["antes"], visto["cor"]), (1, self.NOVA))
+            passos = [b - a for a, b in zip(fotos, fotos[1:])]
+            self.assertTrue(len(fotos) >= 4 and 0.2 < sorted(passos)[len(passos) // 2] < 0.4, passos)
+
+    def cor_de(self, jpeg):
+        r, _, b = Image.open(io.BytesIO(jpeg)).getpixel((5, 5))
+        return self.ANTIGA if r > b else self.NOVA
+
+    def test_captura_que_cai_no_meio_da_tarefa_para_tudo(self):
+        """Agir sem ver a tela seria agir às cegas."""
+        for chatgpt in (True, False):
+            with mock.patch.object(Roteiro, "trava", 1):
+
+                async def escreve(provedor, mensagens, **k):
+                    await asyncio.sleep(1)
+                    yield "press win\n"
+
+                self.escreve = escreve
+                self.addCleanup(setattr, self, "escreve", None)
+                fotos = self.fotografa(lambda n: self.ANTIGA if n < 2 else self.apagada(n))
+                feitas, _, _, saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=chatgpt)
+            self.assertEqual((feitas, len(fotos)), ([], 2), chatgpt)
+            self.assertRegex(saida, r"result: stopped .*screen capture failed")
+
+    def test_sem_imagem_da_tela_o_pedido_nao_fica_preso(self):
+        """Tela bloqueada: é falha, e não parada, para a próxima assinatura poder tentar."""
+        self.espera_pela_foto(0.4)
+        for chatgpt, erro in ((True, "no frames captured"), (False, "sem imagem da tela")):
+            fotos, Roteiro.viu = self.fotografa(self.apagada), None
+            feitas, _, falas, saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=chatgpt)
+            self.assertEqual((feitas, falas, Roteiro.viu), ([], [], None), chatgpt)
+            self.assertRegex(saida, f"result: error .*{erro}")
+            self.assertGreaterEqual(len(fotos), 2, "tenta de novo, porque a tela pode voltar")
+
+    def test_tela_que_volta_a_tempo_o_pedido_segue(self):
+        for chatgpt in (True, False):
+            self.fotografa(lambda n: self.ANTIGA if n > 2 else self.apagada(n))
+            self.assertEqual(self.roda("Abra a calculadora", [*ABRE, 'done "ok"'], foco=BUSCA, chatgpt=chatgpt)[0][:3], ABRE, chatgpt)
 
     def test_ia_sem_sinal_de_vida_passa_a_vez(self):
         """Um pedido ficou 50 s parado até a pessoa mandar parar."""
