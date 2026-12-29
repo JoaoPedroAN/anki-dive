@@ -13,12 +13,16 @@ import time
 from ctypes import wintypes
 from html.parser import HTMLParser
 
+from comtypes import COMError
+
 from olho import Olho, da_janela
 
 PORTA = 3141  # AnkiMCP, só neste computador
 ESPERA_S = 1.5  # para o cartão virar ou trocar depois da tecla
 ENTER = 0x0D  # mostra a resposta mesmo com o cursor num campo de digitar a resposta
 DESCRICAO = 30159  # onde o Windows guarda a dica do botão: "Tecla de atalho: 3"
+RODAPE = "BottomWebView"  # como o Anki chama a parte de baixo da janela dele, onde ficam os botões
+SUMIU = -2147220991  # erro do Windows: o que estava sendo lido deixou de existir
 BOTOES = {
     "mostrar": ("mostrar resposta", "show answer"),
     "errei": ("de novo", "errei", "again"),
@@ -88,6 +92,7 @@ def _tecla(h: int, vk: int) -> None:
 class Anki:
     def __init__(self, olho: Olho | None = None):
         self._olho = olho
+        self._rodape = 0, None  # (janela, a parte de baixo dela)
 
     @property
     def olho(self) -> Olho:
@@ -95,15 +100,41 @@ class Anki:
         return self._olho
 
     def _botoes(self) -> dict[str, str]:
-        """Os botões da revisão na tela, cada um com a tecla que a dica dele
-        anuncia: a pessoa pode ter trocado as teclas nas preferências."""
+        """Os botões da revisão na tela. Se não houver nenhum no rodapé, procura na janela toda."""
         if not (h := janela()):
             return {}
+        return self._no_rodape(h) or self._le(self.olho.uia.ElementFromHandle(h))
+
+    def _no_rodape(self, h: int) -> dict[str, str]:
+        """Só a parte de baixo da janela, achada uma vez e guardada: quase todo o tempo
+        da leitura era o Anki percorrer a barra de cima e o cartão."""
+        if self._rodape[0] != h:
+            uia = self.olho.uia
+            self._rodape = h, uia.ElementFromHandle(h).FindFirst(4, uia.CreatePropertyCondition(30012, RODAPE))
+        if not self._rodape[1]:
+            return {}  # outra versão do Anki
+        rodape, self._rodape = self._rodape, (0, None)  # se não der certo, fica esquecido
+        for _ in range(2):  # o cartão pode trocar no meio da leitura: a segunda já vê os botões novos
+            try:
+                achados = self._le(rodape[1])
+                self._rodape = rodape
+                return achados
+            except COMError as erro:
+                if erro.hresult != SUMIU:
+                    raise
+        return {}
+
+    def _le(self, onde) -> dict[str, str]:
+        """Os botões da revisão que há em `onde`, cada um com a tecla que a dica dele
+        anuncia: a pessoa pode ter trocado as teclas nas preferências."""
         uia, achados = self.olho.uia, {}
-        lista = uia.ElementFromHandle(h).FindAll(4, uia.CreatePropertyCondition(30003, 50000))  # só botões
+        pedido = uia.CreateCacheRequest()  # nome e dica vêm junto com a busca, e não em uma viagem ao Anki para cada
+        for propriedade in (30005, DESCRICAO):
+            pedido.AddProperty(propriedade)
+        lista = onde.FindAllBuildCache(4, uia.CreatePropertyCondition(30003, 50000), pedido)  # só botões
         for el in (lista.GetElement(i) for i in range(lista.Length)):
-            if botao := qual(el.CurrentName or ""):
-                achados[botao] = re.sub(r"\W", "", str(el.GetCurrentPropertyValue(DESCRICAO)).rpartition(":")[2])
+            if botao := qual(el.CachedName or ""):
+                achados[botao] = re.sub(r"\W", "", str(el.GetCachedPropertyValue(DESCRICAO)).rpartition(":")[2])
         return achados
 
     def botoes(self) -> dict[str, str]:
