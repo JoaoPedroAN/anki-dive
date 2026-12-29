@@ -71,32 +71,44 @@ class Alvo:
         return {"role": PAPEIS.get(self.tipo, "group"), "title": self.nome, "secure": self.senha}
 
 
-def programa(pid: int) -> str:
-    k = ctypes.WinDLL("kernel32")
-    k.OpenProcess.restype = wintypes.HANDLE
-    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, wintypes.LPDWORD]
-    k.CloseHandle.argtypes = [wintypes.HANDLE]
-    h = k.OpenProcess(0x1000, False, pid)
-    if not h:
-        return ""
-    try:
-        texto, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
-        return os.path.basename(texto.value).lower() if k.QueryFullProcessImageNameW(h, 0, texto, ctypes.byref(n)) else ""
-    finally:
-        k.CloseHandle(h)
-
-
+_k32 = ctypes.WinDLL("kernel32")  # uma vez só: abrir e declarar a cada pergunta custava mais que a pergunta
+_k32.OpenProcess.restype = wintypes.HANDLE
+_k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, wintypes.LPDWORD]
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
 _u32 = ctypes.WinDLL("user32")
 _u32.GetForegroundWindow.restype = wintypes.HWND
 _u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, wintypes.LPDWORD]
 
 
+def programa(pid: int) -> str:
+    h = _k32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return ""
+    try:
+        texto, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        return os.path.basename(texto.value).lower() if _k32.QueryFullProcessImageNameW(h, 0, texto, ctypes.byref(n)) else ""
+    finally:
+        _k32.CloseHandle(h)
+
+
+DONO_S = 5
+_dono = (None, 0, "", 0.0)  # a última resposta: janela, processo, programa e até quando ela vale
+
+
 def da_janela(h) -> str:
-    """O programa dono da janela."""
-    pid = wintypes.DWORD()
+    """O programa dono da janela. O pop-up pergunta 20 vezes por segundo, quase sempre
+    da mesma. O Windows dá o número de um processo que fechou a outro: por isso a
+    resposta lembrada só serve para o mesmo par de janela e processo, e vence."""
+    global _dono
+    pid, agora = wintypes.DWORD(), time.monotonic()
     _u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-    return programa(pid.value)
+    janela, processo, nome, vale = _dono
+    if (janela, processo) != (h, pid.value) or agora > vale:
+        nome = programa(pid.value)
+        if nome:
+            _dono = h, pid.value, nome, agora + DONO_S
+    return nome
 
 
 class Olho:
