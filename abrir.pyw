@@ -1,14 +1,17 @@
 """A entrada do programa, que o atalho chama: `abrir.pyw --real`. Sem --real, apenas mostra
 o que faria; com --pausado, abre sem ouvir.
 
-Aqui fica só o que vem antes de tudo: não abrir duas vezes, mandar os erros para o
-ultimo.log e abrir a chave do Gemini, quando ela é usada. O resto é de rapido.py, que
-vem como módulo: assim o Python não o compila de novo a cada abertura.
+O programa leva segundos para carregar. A janela (porta.py) aparece antes e continua viva
+enquanto isso. rapido.py é um módulo, e não a entrada, também para o Python não precisar
+compilá-lo de novo a cada abertura.
 """
 import ctypes
+import math
 import os
 import re
 import sys
+import threading
+import time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
@@ -44,6 +47,29 @@ def numpy_em_uma_linha() -> None:
         os.environ.pop(nome) if antes is None else os.environ.update({nome: antes})
 
 
+class Atendendo:
+    """Enquanto o Python importa o programa, a janela é atendida entre um módulo e outro. Em outra
+    linha de execução o programa não chegaria antes: o Python só roda uma de cada vez, e elas se atrasariam."""
+
+    PASSO_S = 0.08
+
+    def __init__(self, porta):
+        self.porta, self.dona, self.proxima = porta, threading.get_ident(), 0.0
+
+    def __enter__(self):
+        sys.meta_path.insert(0, self)
+
+    def __exit__(self, *erro):
+        sys.meta_path.remove(self)
+
+    def find_spec(self, nome, caminho=None, alvo=None) -> None:
+        """O Python pergunta aqui primeiro onde está cada módulo. Não sei: ele segue procurando."""
+        if time.monotonic() >= self.proxima and threading.get_ident() == self.dona:
+            self.proxima = math.inf  # o que o desenho importar não conta
+            self.porta.atende()
+            self.proxima = time.monotonic() + self.PASSO_S
+
+
 def main() -> int:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     trava = k32.CreateMutexW(None, False, "FreefallVozPopup")
@@ -52,11 +78,19 @@ def main() -> int:
         return 1
     os.chdir(AQUI)
     sys.stdout = sys.stderr = open("ultimo.log", "w", encoding="utf-8", errors="replace")
-    chave_do_gemini()
-    numpy_em_uma_linha()
-    import rapido
+    from porta import Porta  # só agora: se faltar um pedaço, o erro já vai para o registro
 
-    rapido.main()
+    porta = Porta("--real" in sys.argv, "--pausado" in sys.argv)
+    porta.atende()
+    try:
+        with Atendendo(porta):
+            chave_do_gemini()
+            numpy_em_uma_linha()
+            import rapido
+        rapido.assume(porta)
+    except Exception:
+        porta.falhou()
+    porta.raiz.mainloop()
     return 0 if trava else 1
 
 

@@ -1114,23 +1114,32 @@ class Popup:
     estado, detalhe, recado, recado_fim, recado_ate = "carregando", "", "", "", 0.0
     parcial = False  # o recado é o começo de uma fala que ainda não acabou
     passa_ate = None  # até quando os cliques passam através dele
-    nome, ajustes = "", None
+    nome, ajustes, porta = "", None, None
     diario = diario
 
-    def __init__(self, real: bool):
-        self.tecla, self.forma = nome_tecla(), Forma()
-        self.raiz = r = tk.Tk()
-        r.withdraw()
-        r.title("Freefall")
-        self.tela = visual.Tela(r, {
+    def __init__(self, real: bool, porta=None):
+        """`porta`: a janela que já está na tela desde que o programa começou a carregar. Sem ela, faz uma."""
+        self.tecla, self.forma, self.porta = nome_tecla(), Forma(), porta
+        acoes = {
             "pausar": alterna_pausa, "raio": lambda: muda_modo("cuidadoso" if modo() == "rápido" else "rápido"),
             "cadeado": lambda: muda_modo("anterior" if livre.is_set() else "total"), "engrenagem": self.abre_ajustes, "fechar": self.sair,
             "forma": muda_tamanho, "guardar": guarda_ajustes, "dispensar": self.dispensa, "ouvir": repete_fala,
             "sempre": lambda: liga_falas(not em_voz_alta.is_set()),
-        }, janelas.area_do_ponto, lugares)  # fmt: skip
+        }  # fmt: skip
+        if porta:
+            self.raiz, self.tela, porta.acoes = porta.raiz, porta.tela, acoes
+            lugares.update(self.tela.lugares)  # pode ter sido puxada enquanto carregava
+            self.tela.area, self.tela.lugares = janelas.area_do_ponto, lugares
+        else:
+            self.raiz = tk.Tk()
+            self.raiz.withdraw()
+            self.raiz.title("Freefall")
+            self.tela = visual.Tela(self.raiz, acoes, janelas.area_do_ponto, lugares)
+        if pausado.is_set():
+            self.estado = "pausado"
         motores.passagem = self.sai_da_frente
         self.mostra()
-        r.after(50, self.atualiza)
+        self.raiz.after(50, self.atualiza)
 
     def abre_ajustes(self) -> None:
         if self.ajustes is None:
@@ -1264,6 +1273,9 @@ class Popup:
         if self.passa_ate and time.monotonic() > self.passa_ate:
             self.passa_ate = None
             visual.atravessa_todas(False)
+        while self.porta and self.porta.pedidos and (rodizio or self.estado == "erro"):  # a engrenagem precisa saber das assinaturas
+            nome, alvo = self.porta.pedidos.pop(0)
+            self.porta.acoes[nome](*alvo)
         self.mostra()
         self.raiz.after(50, self.atualiza)
 
@@ -1287,22 +1299,21 @@ class Popup:
         self.raiz.after(1500, lambda: (sys.stdout.flush(), os._exit(0)))
 
 
-def main() -> None:
-    """Quem chama é abrir.pyw, que já mandou tudo o que for escrito para o ultimo.log."""
+def assume(porta) -> None:
+    """A janela que porta.py mostrou enquanto tudo carregava passa a ser do programa."""
     global real
-    real = "--real" in sys.argv
+    real = porta.real
     sys.stdout = sys.stderr = registro = Registro(sys.stdout)
-    if "--pausado" in sys.argv:
+    if porta.pausado:
         pausado.set()
     instala()
     atalhos.prepara()
     le_ajustes()
     modelos.carrega()
-    popup = Popup(real)
+    popup = Popup(real, porta)
     if not all(w.escondida_da_ia for w in popup.tela.prontas.values()):
         print("aviso: o pop-up aparece nas capturas de tela")
     threading.Thread(target=vigia_tecla, args=(TECLAS[popup.tecla],), daemon=True).start()
     threading.Thread(target=ciclo, args=(real, registro), daemon=True).start()
     threading.Thread(target=acompanha, daemon=True).start()
     threading.Thread(target=popup.cuida_do_anki, daemon=True).start()
-    popup.raiz.mainloop()
