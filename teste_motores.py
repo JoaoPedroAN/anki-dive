@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 from types import SimpleNamespace as NS
 from unittest import mock
 
@@ -58,6 +59,7 @@ ENVIAR = Alvo("Enviar", "botão", False, "chrome.exe")
 ARQUIVO = Alvo("prova.docx", "item de lista", False, "explorer.exe")
 SENHA = Alvo("Senha", "campo", True, "chrome.exe")
 TERMINAL = Alvo("PowerShell", "documento", False, "windowsterminal.exe")
+Monitor = ai.UserInputMonitor  # o de verdade; os outros testes não o usam
 ABRE = ["press win", 'type "calculadora"', "press return"]
 
 
@@ -105,6 +107,7 @@ class Fluxo(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        warnings.simplefilter("ignore", ResourceWarning)  # quando ninguém pede nada, o Freefall não fecha o registro dele
         rapido.instala()
         agentes.TIPOS["roteiro"] = Roteiro
         agentes.TIPOS["claude-code"] = Roteiro
@@ -829,6 +832,65 @@ class Fluxo(unittest.TestCase):
         for chatgpt in (True, False):
             self.fotografa(lambda n: self.ANTIGA if n > 2 else self.apagada(n))
             self.assertEqual(self.roda("Abra a calculadora", [*ABRE, 'done "ok"'], foco=BUSCA, chatgpt=chatgpt)[0][:3], ABRE, chatgpt)
+
+    # ----------------------------------------------- o vigia do mouse e do teclado
+    def vigiado(self):
+        """O vigia do Freefall, sem os ganchos no Windows. Devolve (a pessoa mexe em algo, avisos que acordaram o laço do programa)."""
+        vigias, acordou, chama = [], [], cli.asyncio.laco.call_soon_threadsafe
+
+        class Vigia(Monitor):
+            def start(self):
+                vigias.append(self)
+                return self
+
+            def stop(self):
+                pass
+
+        def avisa(funcao, *a, **k):
+            if a and str(a[0]).startswith("user "):
+                acordou.append(a[0])
+            return chama(funcao, *a, **k)
+
+        for p in (mock.patch.object(ai, "UserInputMonitor", Vigia), mock.patch.object(cli.asyncio.laco, "call_soon_threadsafe", avisa)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(setattr, self, "ao_fazer", None)
+        return lambda tipo, tecla=None: vigias[-1].handle(tipo, tecla, False), acordou
+
+    def test_mexer_no_mouse_interrompe_a_tarefa_e_so_ouvindo_nem_acorda_o_programa(self):
+        """São de cem a mil avisos por segundo com o mouse andando. Antes de haver tarefa, nenhum interessa."""
+        mexe, acordou = self.vigiado()
+        ouvindo, quando = [], {}
+
+        def usa_o_computador():
+            mexe("mouse_move")
+            mexe("key_down", 0x41)
+            ouvindo.append((len(acordou), rapido.cerebro.user_idle() < 1))  # quando ela mexeu continua sabido
+
+        def ao_fazer(linha):
+            quando[linha] = time.monotonic()
+            if linha == "press win":
+                mexe("mouse_move")
+
+        self.ao_fazer = ao_fazer
+        with mock.patch.object(loop, "TAKEOVER_IDLE_S", 0.4):
+            feitas = self.pela_voz("Abra a calculadora", ABRE, ["press pageup"], foco=BUSCA, ao_pedir=usa_o_computador)[0]
+        self.assertEqual((feitas, rapido.cerebro.takeovers), (["press win", "press pageup"], 1), "o resto do lote não roda às cegas")
+        self.assertGreater(quando["press pageup"] - quando["press win"], 0.35, "espera a pessoa parar de mexer")
+        self.assertIn("The user interrupted", Roteiro.respostas[0][0])
+        self.assertEqual((ouvindo, acordou), ([(0, True)], ["user mouse_move"]))
+
+    def test_esc_duas_vezes_para_ouvindo_e_no_meio_da_tarefa(self):
+        mexe, _ = self.vigiado()
+        esc = lambda *_: [mexe("key_down", ai.ESC_KEYCODE) for _ in range(2)]  # noqa: E731
+        threading.Timer(0.3, esc).start()
+        inicio = time.monotonic()
+        self.assertIn("no utterance", self.pela_voz("Abra a calculadora", ouvindo=5)[3])
+        self.assertLess(time.monotonic() - inicio, 1.5)
+        self.ao_fazer = esc
+        feitas, _, _, saida = self.pela_voz("Abra a calculadora", ABRE, foco=BUSCA, ouvindo=0)
+        self.assertEqual(feitas, ABRE[:1])
+        self.assertRegex(saida, "result: stopped .*Esc pressed twice")
 
     def test_ia_sem_sinal_de_vida_passa_a_vez(self):
         """Um pedido ficou 50 s parado até a pessoa mandar parar."""
