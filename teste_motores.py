@@ -710,6 +710,59 @@ class Fluxo(unittest.TestCase):
             self.assertEqual((Roteiro.viu, fecha.called), (None, not chatgpt))
             rapido.pausa(False)
 
+    def test_os_botoes_sao_lidos_enquanto_a_primeira_foto_e_tirada(self):
+        """As duas coisas demoram, e a IA espera por ambas: uma depois da outra, a foto atrasaria todo pedido."""
+        self.addCleanup(setattr, Fluxo, "botoes", [])
+        for chatgpt in (True, False):
+            prontas, listas = [], []
+
+            def foto(n):
+                time.sleep(0.4 if n == 1 else 0)  # com o computador ocupado, a foto demora mais que o intervalo entre elas
+                prontas.append(time.monotonic())  # noqa: B023
+                return self.ANTIGA
+
+            def controles():
+                listas.append(time.monotonic())  # noqa: B023
+                return [Controle(f"Botão {len(listas)}", "botão", 100, 100, 60, 18)]  # noqa: B023
+
+            self.fotografa(foto)
+            with mock.patch.object(motores, "mesa", NS(controles=controles)):
+                self.roda("O que é isso?", ["press win"], ["press win", 'done "ok"'], foco=BUSCA, chatgpt=chatgpt)
+            self.assertLess(listas[0], prontas[0], chatgpt)
+            enviados = [self.mensagens[1].content] if chatgpt else [Roteiro.pedido, *(texto for texto, _ in Roteiro.respostas)]
+            for n, texto in enumerate(enviados, 1):
+                self.assertIn(f'"Botão {n}"', texto, "lida uma vez para o pedido, e de novo depois de cada ação")
+
+    def test_se_a_foto_demora_os_botoes_sao_lidos_de_novo(self):
+        """A tela estava bloqueada e voltou: a lista lida antes dela é de outra janela."""
+        self.addCleanup(setattr, Fluxo, "botoes", [])
+        for chatgpt in (True, False):
+            Fluxo.botoes = [Controle("Antigo", "botão", 100, 100, 60, 18)]
+
+            def foto(n):
+                if n == 1:
+                    self.apagada(n)
+                Fluxo.botoes = [Controle("Novo", "botão", 100, 100, 60, 18)]
+                return self.NOVA
+
+            self.fotografa(foto)
+            self.roda("O que é isso?", ['done "ok"'] if chatgpt else [], chatgpt=chatgpt)
+            enviado = self.mensagens[1].content if chatgpt else Roteiro.pedido
+            self.assertEqual(("Novo" in enviado, "Antigo" in enviado), (True, False), chatgpt)
+
+    def test_com_o_programa_da_ia_ainda_abrindo_os_botoes_sao_lidos_depois(self):
+        """Ele pode levar segundos: uma lista lida antes disso já seria velha."""
+        self.addCleanup(setattr, Fluxo, "botoes", [])
+        Fluxo.botoes = [Controle("Antigo", "botão", 100, 100, 60, 18)]
+
+        async def abre(agente):
+            await asyncio.sleep(0.5)
+            Fluxo.botoes = [Controle("Novo", "botão", 100, 100, 60, 18)]
+
+        with mock.patch.object(Roteiro, "abre", abre):
+            self.pela_voz("O que é isso?", ouvindo=0)
+        self.assertEqual(("Novo" in Roteiro.pedido, "Antigo" in Roteiro.pedido), (True, False))
+
     def test_as_fotos_continuam_durante_a_tarefa(self):
         """São elas que dizem se a tela mudou depois de cada ação, e quando foi a última vez que se olhou."""
         for chatgpt in (True, False):
