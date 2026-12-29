@@ -62,7 +62,10 @@
 - Ignorar voz distante nos modos rápido e total.
 
 ## Em andamento
-Otimização com a skill `otimizacao-cientifica` (pedido de 29/12/2026), em um branch próprio: medir antes, um ganho por commit, provar com pelo menos 3 medidas e rodar todos os testes a cada passo. Pista já vista: abrir importa 879 módulos em 2,7 s, e 1 s disso é `mcp.server`, puxado por `agentes.py`.
+Otimização com a skill `otimizacao-cientifica` (pedido de 29/12/2026). Regra: um ganho por commit, provado com pelo menos 3 medidas antes e 3 depois, todos os testes a cada passo. O que fica dentro da variação normal é descartado.
+- **Pronto:** a medição de antes (3 voltas) e a tabela de gargalos, no branch `otimizacao` (`benchmarks/BOTTLENECKS.md` e `benchmarks/resultados/antes.json`). Janela em 3,39 s, "Ouvindo" em 4,35 s, fala até o comando em 0,40 s, 19,3% de um núcleo só ouvindo.
+- **Em curso, um branch por frente, nada disso está no `main`:** `perf-abertura` (janela antes do resto, peças de IA só quando usadas, entrada `abrir.pyw`), `perf-ouvindo` (fotografar a tela só quando um pedido olha para ela), `perf-voz` (fala longa transcrita aos poucos), `perf-anki` (botões do Anki lidos uma vez só). Commit com título "Em andamento" está pela metade.
+- **Falta:** terminar as quatro frentes, conferir cada mudança, juntar em `otimizacao` um commit por ganho, medir de novo (`python benchmarks/mede.py depois 3` e depois `--compara antes depois`), atualizar este arquivo e o `LEIA-ME.md`, juntar no `main` e trocar os dois atalhos da Área de Trabalho se a entrada nova passar nos testes.
 
 ## Instalar em outro computador
 1. Python 3.13 e `uv`. Nesta pasta: `uv venv --python 3.13` e `uv pip install -r dependencias.txt`.
