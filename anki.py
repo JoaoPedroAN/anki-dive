@@ -13,7 +13,7 @@ import time
 from ctypes import wintypes
 from html.parser import HTMLParser
 
-from olho import Olho, programa
+from olho import Olho, da_janela
 
 PORTA = 3141  # AnkiMCP, só neste computador
 ESPERA_S = 1.5  # para o cartão virar ou trocar depois da tecla
@@ -30,7 +30,6 @@ NOTAS = ("errei", "difícil", "bom", "fácil")
 _u32 = ctypes.WinDLL("user32")
 _u32.GetForegroundWindow.restype = wintypes.HWND
 _u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-_u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, wintypes.LPDWORD]
 _u32.IsWindowVisible.argtypes = [wintypes.HWND]
 _u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 _u32.VkKeyScanW.argtypes = [wintypes.WCHAR]
@@ -38,16 +37,16 @@ _u32.VkKeyScanW.argtypes = [wintypes.WCHAR]
 
 def _e_anki(h) -> bool:
     """É a janela principal do Anki ("Perfil - Anki")?"""
-    titulo, pid = ctypes.create_unicode_buffer(300), wintypes.DWORD()
+    titulo = ctypes.create_unicode_buffer(300)
     _u32.GetWindowTextW(h, titulo, 300)
-    if not titulo.value.endswith(" - Anki"):
-        return False
-    _u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-    return programa(pid.value) == "anki.exe"
+    return titulo.value.endswith(" - Anki") and da_janela(h) == "anki.exe"
 
 
 def janela() -> int:
     """A janela do Anki, mesmo atrás de outras. 0 se não houver."""
+    h = _u32.GetForegroundWindow()
+    if h and _u32.IsWindowVisible(h) and _e_anki(h):
+        return h  # na revisão é quase sempre esta; percorrer todas as abertas leva 1 ms
     achada = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -67,9 +66,7 @@ def na_frente() -> bool:
 
 def em_uso() -> bool:
     """O Anki é o programa na frente? Vale também para as janelas dele de adicionar e procurar."""
-    pid = wintypes.DWORD()
-    _u32.GetWindowThreadProcessId(_u32.GetForegroundWindow(), ctypes.byref(pid))
-    return programa(pid.value) == "anki.exe"
+    return da_janela(_u32.GetForegroundWindow()) == "anki.exe"
 
 
 def qual(nome: str) -> str:

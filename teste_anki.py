@@ -194,8 +194,8 @@ class Base(unittest.TestCase):
         return anki.Anki(NS(fila=fila, uia=self.uia))
 
     def poe_mesa(self):
-        for modulo, nome, valor in ((anki, "_u32", self.mesa), (olho, "_u32", self.mesa), (olho, "programa", self.mesa.programa), (anki, "programa", self.mesa.programa)):
-            p = mock.patch.object(modulo, nome, valor, create=True)
+        for modulo, nome, valor in ((anki, "_u32", self.mesa), (olho, "_u32", self.mesa), (olho, "programa", self.mesa.programa), (olho, "_dono", (None, 0, "", 0.0))):
+            p = mock.patch.object(modulo, nome, valor)
             p.start()
             self.addCleanup(p.stop)
 
@@ -297,6 +297,52 @@ class QualJanela(Base):
         self.poe()
         self.mesa.janelas, self.mesa.frente = {101: ("Adicionar", 1), ANKI: ("Perfil - Anki", 1)}, 101
         self.assertEqual((anki.janela(), anki.na_frente(), anki.em_uso()), (ANKI, False, True))
+
+
+    def test_com_o_anki_na_frente_nao_percorre_as_outras_janelas(self):
+        """O painel pergunta 20 vezes por segundo, e há centenas de janelas abertas."""
+        self.poe()
+        self.assertEqual((anki.janela(), self.mesa.percorridas), (ANKI, 0))
+
+    def test_com_dois_ankis_abertos_a_tecla_vai_para_o_que_esta_na_frente(self):
+        self.poe()
+        self.mesa.janelas = {101: ("Outro - Anki", 3), ANKI: ("Perfil - Anki", 1)}  # o outro está sempre visível, por cima
+        self.mesa.programas[3], self.mesa.frente = "anki.exe", ANKI
+        self.assertEqual((anki.janela(), anki.na_frente()), (ANKI, True))
+
+
+class DonoDaJanela(Base):
+    """Perguntar ao Windows de quem é a janela leva 0,1 ms, e o pop-up pergunta 20 vezes por segundo."""
+
+    def test_pergunta_uma_vez_enquanto_a_janela_e_a_mesma(self):
+        self.poe()
+        self.assertTrue(all(anki.em_uso() and anki.na_frente() and anki.janela() for _ in range(20)))
+        self.assertEqual(self.mesa.perguntas, 1)
+
+    def test_anki_fechou_e_outro_programa_ganhou_o_numero_do_processo(self):
+        self.poe()
+        self.assertTrue(anki.em_uso())
+        self.mesa.janelas, self.mesa.programas[1] = {300: ("Dicas - Anki", 1)}, "word.exe"
+        self.mesa.frente = 300
+        self.assertEqual((anki.em_uso(), anki.na_frente(), anki.janela()), (False, False, 0), "a janela é outra: pergunta de novo")
+        self.mesa.janelas, self.mesa.frente, self.mesa.programas[4] = {300: ("Dicas - Anki", 4)}, 300, "anki.exe"
+        self.assertTrue(anki.em_uso(), "o processo é outro: pergunta de novo")
+
+    def test_a_resposta_vence(self):
+        self.poe()
+        with mock.patch.object(olho, "time", NS(monotonic=lambda: self.agora)):
+            self.agora = 1000.0
+            self.assertTrue(anki.em_uso())
+            self.mesa.programas[1] = "word.exe"  # nem a janela nem o processo mudaram de número: só o tempo salva
+            self.agora += olho.DONO_S + 0.1
+            self.assertFalse(anki.em_uso())
+
+    def test_se_o_windows_nao_disse_pergunta_na_proxima(self):
+        self.poe()
+        self.mesa.programas.clear()
+        self.assertFalse(anki.na_frente())
+        self.mesa.programas[1] = "anki.exe"
+        self.assertTrue(anki.na_frente())
 
 
 class Programa(unittest.TestCase):
