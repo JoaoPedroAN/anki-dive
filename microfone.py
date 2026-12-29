@@ -31,7 +31,9 @@ RATE, JANELA = 16_000, 512  # o Silero julga de 32 em 32 ms; os números abaixo 
 VOZ, SEGUE = 0.5, 0.35  # chance de ser voz para começar e para continuar uma fala
 INICIO, LIMITE = 3, 1250  # 0,1 s de voz abre; 40 s é o máximo
 ESPERA_S = 3.0  # silêncio que fecha a fala enquanto não se sabe o que foi dito; depois, `paciencia` diz
-PAUSA_MS, PAUSA_LONGA_MS, LONGA = 200, 450, 250  # silêncio que já faz transcrever; em fala de mais de 8 s, mais
+# Quantas janelas de silêncio fazem transcrever: 0,2 s, e 0,45 s em fala de mais de 8 s. Em fala de até 4 s o modelo já
+# começa com 0,1 s, para o texto estar pronto quando os 0,2 s se completarem: é só aí que ele vale.
+CEDO, PAUSA, PAUSA_LONGA, CURTA, LONGA = 3, 7, 15, 125, 250
 ANTES, DEPOIS = 7, 6  # o que vai junto antes da primeira e depois da última janela com voz
 FUNDO_DB = 20  # voz tão mais fraca que a da pessoa é conversa ao fundo
 ECO_DB = 8  # enquanto o computador lê em voz alta, o som fraco vale menos ainda: é o eco da leitura
@@ -130,6 +132,10 @@ class Ouvinte:
         """A janela em que a fala começa mesmo, sem a leitura ou a conversa ao fundo que veio antes."""
         return max(0, next((i for i, (_, v) in enumerate(self.fala) if v is not None and v >= self.fortes[-1] - FUNDO_DB), 0) - ANTES)
 
+    def mudas(self) -> int:
+        """Há quantas janelas não se ouve nem um estalo."""
+        return next((i for i, (_, v) in enumerate(reversed(self.fala)) if v is not None), 0)
+
     def utterance(self) -> bytes:
         """A fala aberta até aqui, sem o que veio antes ou depois dela."""
         com_voz = [i for i, (_, v) in enumerate(self.fala) if v is not None and v >= self.fortes[-1] - FUNDO_DB]
@@ -158,22 +164,24 @@ class Adianta(EarlyTranscriber):
     decide quanto esperar: "mostrar resposta" fecha na hora; quem para no meio de
     uma resposta tem tempo de lembrar do resto."""
 
-    pause_ms: int = PAUSA_MS
-
-    def _level(self, window: bytes) -> str:
-        return super()._level(window) if ouvinte is None else "quiet" if ouvinte.quieto else "voice"
+    pause_ms: int = 200  # sem o Silero, vale a conta do Freefall
+    _decidida: asyncio.Task | None = None  # a última transcrição que já valeu
 
     def feed(self, chunk: bytes, audio) -> None:
-        if ouvinte is not None:
-            self._heard = True  # quem diz se há voz é o Silero, e ele já disse
-            # Refazer uma transcrição longa a cada respiro atrasaria a última.
-            self.pause_ms = PAUSA_LONGA_MS if len(ouvinte.fala) - ouvinte.primeira() > LONGA else PAUSA_MS
-        super().feed(chunk, audio)
-
-    def _start(self, pcm: bytes) -> None:
-        super()._start(pcm)
-        if ouvinte is not None and self._task is not None:
-            self._decisao = asyncio.get_running_loop().create_task(self._decide(self._task))
+        if ouvinte is None:
+            super().feed(chunk, audio)
+            return
+        # Quem diz se há voz é o Silero, e ele já disse. Antes de a pausa se completar, até um estalo pode ser o fim da palavra.
+        if self._valid and (not ouvinte.quieto or ouvinte.com_voz and ouvinte.quieto <= PAUSA):
+            self._valid = False
+            self.stats.discarded += 1
+        tamanho = len(ouvinte.fala) - ouvinte.primeira()
+        # Refazer uma transcrição longa a cada respiro atrasaria a última.
+        parou = ouvinte.quieto >= (PAUSA_LONGA if tamanho > LONGA else PAUSA) or tamanho <= CURTA and ouvinte.mudas() >= CEDO
+        if parou and not self._valid and (self._task is None or self._task.done()):
+            self._start(audio() if callable(audio) else bytes(audio))
+        if self._valid and self._decidida is not self._task and ouvinte.quieto >= PAUSA:
+            self._decidida, self._decisao = self._task, asyncio.get_running_loop().create_task(self._decide(self._task))
 
     async def _decide(self, transcricao: asyncio.Task) -> None:
         await asyncio.wait({transcricao})
