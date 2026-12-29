@@ -48,6 +48,8 @@ def _sem_anki(*a, **k):
 
 # Nem veem o Anki da pessoa, que pode estar aberto numa revisão de verdade.
 anki._u32.PostMessageW, anki.chama, anki.janela, anki.na_frente = _proibido, _sem_anki, lambda: 0, lambda: False
+# Nem ligam o microfone de verdade.
+microfone.Microfone.confere = lambda self: None
 
 BUSCA = Alvo("Caixa de pesquisa", "campo", False, "searchhost.exe")
 ENVIAR = Alvo("Enviar", "botão", False, "chrome.exe")
@@ -115,19 +117,25 @@ class Fluxo(unittest.TestCase):
             p.start()
             cls.addClassCleanup(p.stop)
 
-    ao_fazer = feitas = None
+    ao_fazer = feitas = escreve = None
 
-    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente=""):
+    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente="", pensa=""):
         """Devolve (linhas que rodaram, perguntas feitas, falas, saída)."""
         feitas, falas, saida = [], [], io.StringIO()
         self.feitas, self.ao_fazer = feitas, self.ao_fazer or (lambda linha: None)
         Roteiro.lotes, Roteiro.respostas, Roteiro.mexeu, Roteiro.no_meio, Roteiro.no_fim = lotes, [], mexeu, no_meio, no_fim
         original = motores.Cerebro._dispatch
 
+        roda_tarefa = motores.Cerebro._run
+
+        async def tarefa(cerebro, pedido):
+            rapido.cerebro = cerebro  # como em voz_continua
+            return await roda_tarefa(cerebro, pedido)
+
         async def dispatch(cerebro, cmd, *a, **k):
-            rapido.cerebro = cerebro
+            antes = len(cerebro.timings)
             await original(cerebro, cmd, *a, **k)
-            x = cerebro.timings[-1].extra
+            x = cerebro.timings[-1].extra if len(cerebro.timings) > antes else {}  # sem registro novo, a linha nem foi avaliada
             if x.get("verdict") == "allow" and not x.get("skipped"):
                 feitas.append(cmd.raw)
                 self.ao_fazer(cmd.raw)
@@ -138,11 +146,14 @@ class Fluxo(unittest.TestCase):
                 for linha in lote:
                     yield linha + "\n"
 
+        escreve = self.escreve or escreve
+
         while not rapido.avisos.empty():
             rapido.avisos.get()
-        motor = "chatgpt:x" if chatgpt else "claude-code:x"
+        motor = ("chatgpt:x" if chatgpt else "claude-code:x") + pensa
         with mock.patch.object(motores, "olho", NS(sob=lambda x, y: sob, foco=lambda: foco, frente=lambda: frente)), \
-             mock.patch.object(motores.Cerebro, "_dispatch", dispatch), mock.patch.object(motores, "ao_falar", falas.append), \
+             mock.patch.object(motores.Cerebro, "_dispatch", dispatch), mock.patch.object(motores.Cerebro, "_run", tarefa), \
+             mock.patch.object(motores, "ao_falar", falas.append), \
              mock.patch.object(motores.chatgpt.ChatGPTProvider, "stream", escreve), contextlib.redirect_stdout(saida):  # fmt: skip
             cli.main(["run", "--text", pedido, "--provider", motor, "--decider", "local", "--quiet", "--live", "--yes-live"])
         perguntas = []
@@ -520,6 +531,86 @@ class Fluxo(unittest.TestCase):
         self.assertEqual(rapido.porque(saida[saida.index("result: error") :]), "demorou demais")
         apertou, *_ = self.corrige("Ceftriaxona.", "NOTA: Difícil", lado="resposta")
         self.assertEqual(apertou, ["difícil"])
+
+    def test_quem_pensa_mais_tem_mais_tempo_para_a_nota(self):
+        with mock.patch.object(Roteiro, "trava", 0.5):
+            self.assertEqual(self.corrige("Ceftriaxona.", "NOTA: Bom", espera=0.25, pensa="@high")[0], ["mostrar", "bom"])
+
+    def test_quem_pensa_mais_tem_mais_tempo_para_a_tarefa(self):
+        for pensa, segundos in (("", 120), ("@high", 360)):
+            self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=True, pensa=pensa)
+            self.assertEqual(rapido.cerebro.cfg.max_seconds, segundos)
+        with mock.patch.object(motores, "SEM_SINAL_S", 0.1), mock.patch.object(Roteiro, "trava", 0.6):  # 3 vezes por ser mais forte e 4 por pensar no máximo
+            self.assertNotIn("result: error", self.roda("Abra a calculadora", ABRE, foco=BUSCA, pensa="@max")[3])
+        m = motores.chat("gpt-6.2-sol@high")
+        self.assertEqual((m.model, m.effort, m.name, m.turn_timeout_s), ("gpt-6.2-sol", "high", "chatgpt:gpt-6.2-sol@high", 9 * motores.ESPERA_CHATGPT_S))
+        m = motores.chat("gpt-6-luna")
+        self.assertEqual((m.effort, m.turn_timeout_s), ("low", motores.ESPERA_CHATGPT_S))
+
+    # ------------------------------------------------------------- pausa
+    def pausa_em(self, segundos):
+        """A pessoa pausa depois de tanto tempo. Guarda quando foi."""
+        self.addCleanup(rapido.pausa, False)
+
+        def pessoa():
+            self.pausou = time.monotonic()
+            rapido.pausa(True)
+
+        threading.Timer(segundos, pessoa).start()
+
+    def test_pausa_encerra_a_tarefa_na_hora_mesmo_com_a_ia_calada(self):
+        """Com o ChatGPT pensando, a pausa só valia quando a resposta chegasse."""
+
+        async def calada(provedor, mensagens, **k):
+            await asyncio.sleep(3)
+            yield "press win\n"
+
+        for chatgpt in (True, False):
+            with self.subTest(chatgpt=chatgpt), mock.patch.object(Roteiro, "trava", 3):
+                original, self.escreve = self.escreve, calada
+                self.addCleanup(setattr, self, "escreve", original)
+                self.pausa_em(0.5)
+                feitas, _, falas, saida = self.roda("Abra a calculadora", ABRE, foco=BUSCA, chatgpt=chatgpt)
+                self.assertLess(time.monotonic() - self.pausou, 1.0)
+                self.assertEqual((feitas, falas), ([], []))
+                self.assertIn("result: stopped", saida)
+                rapido.pausa(False)
+
+    def test_popup_sai_da_frente_antes_de_cada_clique_da_ia(self):
+        """Fora disso ele aceita o clique da pessoa: o botão de pausa não funcionava durante a tarefa."""
+        passos, posta = [], DryRunBackend.post
+        with mock.patch.object(motores, "passagem", lambda: passos.append("sai")), \
+             mock.patch.object(DryRunBackend, "post", lambda b, ev: passos.append(ev.kind) or posta(b, ev)):  # fmt: skip
+            self.roda("Leia essa página", ["click 60 40"], sob=ARQUIVO)
+            cliques = [i for i, p in enumerate(passos) if p == "mouse_down"]
+            self.assertTrue(cliques and all(passos[i - 1] == "sai" for i in cliques), passos)
+            self.assertEqual(passos[0], "sai", "também para ver o que está sob o clique")
+            passos.clear()
+            self.roda("Leia essa página", ["press pageup"], foco=BUSCA)
+            self.assertNotIn("mouse_down", passos)
+
+    def test_pausa_no_meio_nao_deixa_o_resto_rodar_e_nada_fica_na_memoria(self):
+        """O pedido podia ser conversa com outra pessoa: não vai para a IA no pedido seguinte."""
+        self.addCleanup(rapido.pausa, False)
+        for chatgpt in (True, False):
+            motores.conversa.esquece()
+            self.ao_fazer = lambda linha: rapido.pausa(True)
+            feitas, *_ = self.roda("Fala pra Maria que eu chego às oito", ABRE, ["press pageup"], foco=BUSCA, chatgpt=chatgpt)
+            self.assertEqual((feitas, motores.conversa.trocas, rapido.sobra()), (ABRE[:1], [], ""), chatgpt)
+            rapido.pausa(False)
+        self.ao_fazer = None
+
+    def test_pausa_antes_da_nota_deixa_o_cartao_para_depois(self):
+        """Conversou com alguém no meio do cartão: ele não ganha nota, e dá para responder de novo."""
+        self.addCleanup(rapido.pausa, False)
+        self.pausa_em(0.3)
+        self.assertEqual(self.corrige("Ceftriaxona.", "NOTA: Difícil", segura=5)[0], [], "nem virou")
+        rapido.pausa(False)
+        pausa = lambda: rapido.pausa(True) or "NOTA: De novo\nFRASE: Era outro."  # noqa: E731
+        apertou, falas, _ = self.corrige("Ceftriaxona.", pausa, segura=0)
+        self.assertEqual(([b for b in apertou if b != "mostrar"], falas), ([], []))
+        rapido.pausa(False)
+        self.assertEqual(self.corrige("Ceftriaxona e azitromicina.", lado="resposta")[0], ["bom"], "o cartão já virado ainda espera a nota")
 
     def test_ia_sem_sinal_de_vida_passa_a_vez(self):
         """Um pedido ficou 50 s parado até a pessoa mandar parar."""

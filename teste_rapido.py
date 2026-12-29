@@ -28,6 +28,8 @@ import janelas
 import juizo
 import leitor
 import microfone
+import modelos
+import motores
 import rapido
 import termos
 import uso
@@ -51,6 +53,8 @@ def _sem_anki(*a, **k):
 
 # Nem veem o Anki da pessoa, que pode estar aberto numa revisão de verdade.
 anki._u32.PostMessageW, anki.chama, anki.janela, anki.na_frente = _proibido, _sem_anki, lambda: 0, lambda: False
+# Nem ligam o microfone de verdade.
+microfone.Microfone.confere = lambda self: None
 
 CTRL, CTRL_DIREITO, ALT_GR, LETRA_C, DELETE = 0xA2, 0xA3, 0xA5, 0x43, 0x2E  # o notebook da pessoa só tem o Ctrl esquerdo
 MOVE, CLICA, SOLTA, RODA = 0x200, 0x201, 0x202, 0x20A
@@ -176,6 +180,15 @@ class Atalhos(unittest.TestCase):
             "Usa o modelo mais forte": ("modelo", 2), "Modelo rápido": ("modelo", 0), "Liga a leitura": ("leitura", True),
             "Desliga a leitura.": ("leitura", False), "Aumenta o volume.": ("som", "mais"), "Tira o som": ("som", "mudo"),
         })  # fmt: skip
+
+    def test_pausar_por_voz_so_com_frase_clara(self):
+        for frase in ("Pausa a escuta.", "Freefall, pausa.", "Freefall pausar", "Pausa o hands free, por favor.", "Pausa o Freefall", "Para de ouvir.",
+                      "Para de me escutar", "Desliga o microfone.", "Pausa o microfone aí"):  # fmt: skip
+            for lado, frente in (("", False), ("pergunta", True), ("resposta", True)):
+                self.assertEqual(atalhos.entende(frase, lado, frente, True), ("pausar", ""), frase)
+        self.assertEqual(atalhos.entende("Pausa a música"), ("som", "pausa"))
+        for frase in ("Pausa.", "Pausa sinusal", "Para de fumar", "Para.", "Ele desligou o microfone e foi embora", "Pausa maior que três segundos"):
+            self.assertNotEqual((atalhos.entende(frase, "pergunta", True, True) or ("",))[0], "pausar", frase)
 
     def test_abrir_programa_so_quando_ha_um_com_esse_nome(self):
         self.entende({
@@ -707,6 +720,26 @@ class SemIA(unittest.TestCase):
             novas[:] = ["agora manda isso pra Ana"]
             self.assertEqual(rapido.sobra(), "agora manda isso pra Ana")
 
+    def test_pausou_antes_de_fazer_nada_e_feito(self):
+        """A fala fechou, e a pessoa pausou enquanto ela ainda era entendida."""
+        self.lado = "pergunta"
+        self.addCleanup(rapido.pausado.clear)
+        rapido.pausado.set()
+        for frase in ("Mostrar a resposta.", "Freefall, abre o Word.", "Modo rápido.", "Freefall, resume essa página", "Avalia as minhas respostas"):
+            self.assertFalse(rapido.para_a_ia(frase), frase)
+        self.assertEqual((self.apertou, self.feitas, self.avisos(), rapido.modo()), ([], [], [], "cuidadoso"))
+        rapido.pausado.clear()
+        self.lado, lados = "", iter([""])  # pausou no meio da decisão, enquanto o Anki respondia
+        with mock.patch.object(rapido, "situacao", lambda: (rapido.pausado.set(), (next(lados), False))[1]):
+            self.assertFalse(rapido.para_a_ia("Freefall, abre o Word."))
+        self.assertEqual(self.feitas, [])
+
+    def test_pausar_por_voz_desliga_a_escuta(self):
+        self.addCleanup(rapido.pausa, False)
+        self.assertFalse(rapido.para_a_ia("Pausa a escuta."))
+        self.assertTrue(rapido.pausado.is_set() and microfone.calado.is_set())
+        self.assertEqual(self.avisos(), [("pausado", "")])
+
     def test_a_propria_leitura_nao_vira_pedido(self):
         self.lado, self.voz.falando, self.voz.soou = "pergunta", True, True
         self.assertFalse(rapido.para_a_ia("Abra a calculadora"), "não se sabe o que a voz lia")
@@ -977,7 +1010,7 @@ class Autorizacao(unittest.TestCase):
 
 class Popup(unittest.TestCase):
     def setUp(self):
-        for e in (rapido.pausado, rapido.autorizado, rapido.trocou):
+        for e in (rapido.pausado, rapido.autorizado, rapido.trocou, microfone.calado):
             e.clear()
             self.addCleanup(e.clear)
         self.addCleanup(setattr, rapido, "cerebro", None)
@@ -1045,8 +1078,71 @@ class Popup(unittest.TestCase):
         self.assertFalse(self.pergunta(liberado="outro comando"))
 
     def test_toque_junto_com_a_pergunta_nao_autoriza(self):
-        """Ninguém leu a pergunta ainda: era um Ctrl de outra coisa."""
+        """Ninguém leu a pergunta ainda: era o Ctrl de quem queria pausar."""
         self.assertFalse(self.pergunta(junto=lambda *a: rapido.tecla_tocada()))
+        self.assertTrue(rapido.pausado.is_set() and rapido.cerebro.killswitch.stopped)
+
+    def test_pausar_na_pergunta_recusa_na_hora_e_sem_reclamar(self):
+        inicio = rapido.time.monotonic()
+        self.assertFalse(self.pergunta(rapido.alterna_pausa))
+        self.assertLess(rapido.time.monotonic() - inicio, 0.25)
+        self.assertNotIn("fala", [tipo for tipo, _ in self.avisos()], "a pessoa pausou: não é falta de autorização")
+
+    def test_pausa_esquece_o_pedido_que_ia_ser_repetido(self):
+        """Podia ser conversa com outra pessoa: não pode voltar sozinho depois."""
+        rapido.pendente, ligou = "Abra o Chrome", []
+        rapido.alterna_pausa()
+        self.assertEqual(rapido.pendente, "")
+        rapido.pendente = "Abra o Chrome"  # a assinatura falhou no instante da pausa
+        self.assertIsNone(self.ouve(lambda: None, ligou)[1])
+        self.assertEqual((rapido.pendente, ligou), ("", []), "nem liga o microfone")
+
+    def test_pausa_no_meio_da_tarefa_nao_repete_nem_troca_de_assinatura(self):
+        def pausa_e_volta():
+            rapido.pausa(True)
+            threading.Timer(0.2, rapido.pausa, (False,)).start()
+
+        self.assertEqual(self.ciclos(("connection closed", [], pausa_e_volta), ("", [])), [("chatgpt:a", "")] * 3)
+        self.assertEqual([texto for tipo, texto in self.avisos() if tipo == "fala"], [])
+
+    def test_voltar_da_pausa_liga_o_microfone_antes_do_resto(self):
+        """A pessoa já fala assim que volta, e a assinatura leva 1 s ou mais para abrir."""
+        ordem = []
+        rapido.pausa(True)
+        threading.Timer(0.2, rapido.pausa, (False,)).start()
+        with mock.patch.object(microfone.mic, "confere", lambda: ordem.append("microfone")), \
+             mock.patch.object(rapido, "argumentos", lambda *a: ordem.append("assinatura") or ["--provider", a[0]]):  # fmt: skip
+            self.ciclos(("", []))
+        self.assertEqual(ordem[:2], ["microfone", "assinatura"])
+
+    def test_pausado_so_mostra_que_esta_pausado(self):
+        p = rapido.Popup.__new__(rapido.Popup)
+        p.fonte, p.L, p.estado, p.recado, p.recado_fim, p.recado_ate = NS(measure=len), 140, "fazendo", "Abri", "", rapido.time.monotonic() + 9
+        rapido.pausado.set()
+        p.recebe("pausado", "")
+        self.assertLess(p.recado_ate, rapido.time.monotonic(), "sai o que estava escrito antes")
+        for tipo, texto in (("pergunta", "clicar em Enviar"), ("fazendo", "x"), ("ouvindo", ""), ("resultado", "stopped"), ("ouvi", "x"), ("ignorado", "x"), ("sem nota", "x")):
+            p.recebe(tipo, texto)
+            self.assertEqual((p.estado, p.recado_ate < rapido.time.monotonic()), ("pausado", True), tipo)
+        p.recebe("fala", "Agora uso Claude Haiku")  # escolhido no painel, com a escuta parada
+        self.assertGreater(p.recado_ate, rapido.time.monotonic())
+
+    def test_durante_a_tarefa_o_popup_aceita_o_clique_da_pessoa_e_nao_o_da_ia(self):
+        """O botão de pausa ficava lá, mas durante a tarefa o clique passava através dele."""
+        p, estilo = rapido.Popup.__new__(rapido.Popup), [0]
+        p.u32 = NS(GetWindowLongW=lambda h, n: estilo[0], SetWindowLongW=lambda h, n, v: estilo.__setitem__(0, v))
+        p.h, p.raiz, p.mostra, passa = 1, NS(after=lambda *a: None), lambda: None, lambda: bool(estilo[0] & 0x20)
+        p.atravessa(False)
+        for estado in ("ouvindo", "fazendo", "pergunta", "pausado"):
+            rapido.avisos.put((estado, "x"))
+            p.atualiza()
+            self.assertEqual((p.estado, passa()), (estado, False))
+        p.sai_da_frente()
+        p.atualiza()
+        self.assertTrue(passa(), "a IA vai clicar")
+        with mock.patch.object(rapido.time, "monotonic", lambda agora=rapido.time.monotonic() + rapido.PASSA_S: agora + 0.01):
+            p.atualiza()
+        self.assertFalse(passa(), "já clicou")
 
     def toques(self, *eventos, flags=0, marca=0):
         """Quantos toques o vigia conta, com um Windows falso no lugar do
@@ -1137,12 +1233,14 @@ class Popup(unittest.TestCase):
             vistos.append((argv[argv.index("--provider") + 1], rapido.pendente))
             if len(vistos) > len(rodadas):
                 raise KeyboardInterrupt
-            erro, feitas = rodadas[len(vistos) - 1]
+            erro, feitas, *no_meio = rodadas[len(vistos) - 1]
             rapido.cerebro = self.cerebro("Abra o Chrome", confirmed=feitas)
+            for acontece in no_meio:
+                acontece()
             registro.write(f"[ 1.0] result: error after 1 turn(s) [{erro}]\n" if erro else "[ 1.0] result: done after 1 turn(s)\n")
             return 1 if erro else 0
 
-        with mock.patch.multiple(rapido.motores, prepara=lambda m: None, le_ordem=lambda: list(ordem), comando_chatgpt=lambda: []), \
+        with mock.patch.multiple(rapido.motores, prepara=lambda m: None, le_ordem=lambda: (list(ordem), []), comando_chatgpt=lambda: []), \
              mock.patch.object(rapido.cli, "main", main), mock.patch.object(rapido.ouvido, "carrega"), mock.patch.object(microfone, "prepara"), \
              mock.patch.object(rapido.trocou, "wait"), self.assertRaises(KeyboardInterrupt):  # fmt: skip
             rapido.ciclo(True, registro)
@@ -1168,19 +1266,98 @@ class Popup(unittest.TestCase):
         self.assertEqual(self.ciclos(("x", []), ("x", []))[-1], ("chatgpt:a", ""))
         self.assertIn("erro", [a for a, _ in self.avisos()])
 
-    def test_escolher_empresa_e_modelo_vale_na_hora_e_fica_guardado(self):
-        rapido.rodizio = rapido.Rodizio(["chatgpt:a", "claude-code:haiku", "antigravity:c"])
+    def test_trocar_de_assinatura_no_meio_de_uma_tarefa_que_falha(self):
+        """A pessoa clicou em Claude porque o ChatGPT travou. A falha chegava depois e devolvia para o ChatGPT."""
+        with mock.patch.object(rapido.motores, "salva_ordem"):
+            vistos = self.ciclos(("usage limit", [], lambda: rapido.usa_empresa("claude-code")), ("", []))
+        self.assertEqual(vistos[:2], [("chatgpt:a", ""), ("claude-code:b", "Abra o Chrome")])
+
+    # ----------------------------------------------------- a engrenagem
+    def escolhas(self, *ordem, fora=()):
+        """Um rodízio pronto. O que for guardado em motor.txt fica em `self.guardado`."""
+        rapido.rodizio, self.guardado = rapido.Rodizio(list(ordem), list(fora)), None
         self.addCleanup(setattr, rapido, "rodizio", None)
-        with mock.patch.object(rapido.motores, "salva_ordem") as salva:
-            rapido.usa_empresa("claude-code")
-            salva.assert_called_once_with(["claude-code:haiku", "antigravity:c", "chatgpt:a"])
-            self.assertTrue(rapido.trocou.is_set())
-            rapido.usa_modelo("claude-code", 2)
-            self.assertEqual(rapido.rodizio.atual, "claude-code:opus")
-            rapido.trocou.clear()
-            rapido.usa_modelo("chatgpt", 1)  # outra empresa: guarda, sem interromper
-            salva.assert_called_with(["claude-code:opus", "antigravity:c", "chatgpt:gpt-6.1-terra"])
-        self.assertFalse(rapido.trocou.is_set())
+        for p in (mock.patch.dict(modelos.lista, LISTA), mock.patch.object(motores, "salva_ordem", lambda *a: setattr(self, "guardado", a))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def disse(self):
+        """O último recado no pop-up."""
+        return [texto for tipo, texto in self.avisos() if tipo == "fala"][-1]
+
+    def test_escolher_a_assinatura_vale_na_hora_e_fica_guardado(self):
+        self.escolhas("chatgpt:gpt-6-luna", "claude-code:haiku", "antigravity:gemini-4-neon-low")
+        rapido.usa_empresa("antigravity")
+        self.assertEqual(self.guardado, (["antigravity:gemini-4-neon-low", "chatgpt:gpt-6-luna", "claude-code:haiku"], []), "a que saiu é a 1ª reserva")
+        self.assertTrue(rapido.trocou.is_set())
+        self.assertEqual(self.disse(), "Agora uso Antigravity Neon")
+        rapido.trocou.clear()
+        rapido.usa_empresa("antigravity")
+        self.assertEqual((self.disse(), rapido.trocou.is_set()), ("Já estou usando Antigravity Neon", False), "não reabre à toa")
+
+    def test_escolher_o_modelo_de_uma_reserva_nao_interrompe(self):
+        self.escolhas("chatgpt:gpt-6-luna", "claude-code:haiku")
+        rapido.escolhe("claude-code", id="claude-opus-4-8")
+        self.assertEqual(self.guardado, (["chatgpt:gpt-6-luna", "claude-code:claude-opus-4-8"], []))
+        self.assertEqual((self.disse(), rapido.trocou.is_set()), ("Guardei: Claude Opus 4.8. Para usar agora, clique em Claude", False))
+        rapido.escolhe("chatgpt", id="gpt-6.2-sol")
+        self.assertEqual((self.disse(), rapido.trocou.is_set()), ("Agora uso ChatGPT Sol 6.2", True))
+        rapido.escolhe("antigravity", id="gemini-4-neon")  # não está instalado
+        self.assertEqual(self.guardado[0], ["chatgpt:gpt-6.2-sol", "claude-code:claude-opus-4-8"])
+
+    def test_quanto_pensa_e_de_cada_assinatura_e_continua_ao_trocar_de_modelo(self):
+        self.escolhas("chatgpt:gpt-6-luna", "claude-code:haiku", fora=["antigravity:gemini-4-neon-low"])
+        rapido.escolhe("chatgpt", nivel="max")
+        self.assertEqual(self.disse(), "Agora uso ChatGPT Luna 6 (máx.)")
+        rapido.escolhe("chatgpt", id="gpt-6.2-sol")
+        rapido.escolhe("antigravity", nivel="high")  # desligada: guarda, e continua desligada
+        self.assertEqual(self.guardado, (["chatgpt:gpt-6.2-sol@max", "claude-code:haiku"], ["antigravity:gemini-4-neon-high"]))
+        rapido.escolhe("chatgpt", nivel="low")
+        self.assertEqual(rapido.rodizio.atual, "chatgpt:gpt-6.2-sol")
+
+    def test_lista_nova_refaz_o_painel_e_o_nome_na_barra(self):
+        """Antes de a lista chegar, a barra dizia só "Claude Haiku"."""
+        self.escolhas("claude-code:haiku")
+        p, montou = rapido.Popup.__new__(rapido.Popup), []
+        p.nome, p.monta_painel = "Claude Haiku", lambda: montou.append(1)
+        p.recebe("modelos", "")
+        self.assertEqual((p.nome, montou), ("Claude Haiku 5.5", [1]))
+
+    def test_modelo_por_voz_e_da_assinatura_em_uso(self):
+        self.escolhas("antigravity:gemini-4-hydrogen-high", "claude-code:haiku")
+        rapido.faz("modelo", 2)
+        self.assertEqual(rapido.rodizio.fila, ["antigravity:gemini-4-carbon-high", "claude-code:haiku"])
+        rapido.usa_empresa("claude-code")
+        rapido.faz("modelo", 1)
+        self.assertEqual(rapido.rodizio.atual, "claude-code:sonnet")
+
+    def test_reserva_muda_de_lugar_desliga_e_volta(self):
+        a, b, c = "chatgpt:gpt-6-luna", "claude-code:haiku", "antigravity:gemini-4-neon-low"
+        self.escolhas(a, b, c)
+        for fila, fora, lugar in (([a, c, b], [], "2ª reserva"), ([a, c], [b], "desligada"), ([a, b, c], [], "1ª reserva")):
+            rapido.muda_reserva("claude-code")
+            self.assertEqual((rapido.rodizio.fila, self.guardado, rapido.reserva("claude-code")), (fila, (fila, fora), lugar))
+            self.assertIn(lugar, self.disse())
+        rapido.muda_reserva("chatgpt")
+        self.assertEqual((rapido.rodizio.fila, rapido.reserva("chatgpt")), ([a, b, c], "em uso agora"), "alguma tem de ficar")
+        self.assertFalse(rapido.trocou.is_set(), "nada disso mexe no que está em uso")
+
+    def test_desligada_nao_assume_mas_pode_ser_chamada(self):
+        self.escolhas("chatgpt:gpt-6-luna", fora=["claude-code:haiku"])
+        self.assertTrue(rapido.rodizio.falhou(), "não há reserva")
+        self.assertEqual(rapido.rodizio.atual, "chatgpt:gpt-6-luna")
+        rapido.usa_empresa("claude-code")
+        self.assertEqual(self.guardado, (["claude-code:haiku", "chatgpt:gpt-6-luna"], []))
+        rapido.usa_empresa("antigravity")
+        self.assertEqual(self.disse(), "Antigravity não está instalado neste computador")
+
+    def test_depois_de_uma_falha_as_reservas_contam_da_que_esta_em_uso(self):
+        a, b, c = "chatgpt:gpt-6-luna", "claude-code:haiku", "antigravity:gemini-4-neon-low"
+        self.escolhas(a, b, c)
+        rapido.rodizio.falhou()
+        self.assertEqual([rapido.reserva(e) for e in ("chatgpt", "claude-code", "antigravity")], ["2ª reserva", "em uso agora", "1ª reserva"])
+        rapido.muda_reserva("chatgpt")
+        self.assertEqual((rapido.rodizio.atual, self.guardado), (b, ([b, c], [a])))
 
     def test_modo_rapido_comeca_desligado_e_ajustes_voltam(self):
         self.assertFalse(rapido.ligeiro.is_set())
@@ -1201,6 +1378,9 @@ class Popup(unittest.TestCase):
             ("You've hit your session limit", "chegou no limite do plano"), ("RESOURCE_EXHAUSTED: quota", "chegou no limite do plano"),
             ("the Codex CLI is not signed in", "precisa entrar na conta de novo"), ("Not logged in · Please run /login", "precisa entrar na conta de novo"),
             ("the Codex turn took longer than 20 s", "demorou demais"), ("caiu", "falhou"),
+            ("Codex error: The 'gpt-5' model is not supported when using Codex with a ChatGPT account.", "não aceita mais este modelo (escolha outro na ⚙)"),
+            ("There's an issue with the selected model (claude-opus-3). It may not exist or you may not have access to it.", "não aceita mais este modelo (escolha outro na ⚙)"),
+            ("Unknown model ID: gemini-2-low", "não aceita mais este modelo (escolha outro na ⚙)"),
         ):  # fmt: skip
             self.assertEqual(rapido.porque(erro), texto, erro)
 
@@ -1210,6 +1390,122 @@ class Popup(unittest.TestCase):
         r.write("lt: stopped after 1 turn(s)\n")
         self.assertEqual(self.avisos(), [("resultado", "ignorado"), ("resultado", "stopped")])
         self.assertEqual(r.erro, "")
+
+
+TUDO = "low medium high xhigh max"
+CODEX = {"data": [
+    {"model": m, "displayName": n, "hidden": h, "inputModalities": v.split(), "supportedReasoningEfforts": [{"reasoningEffort": e} for e in TUDO.split() + ["ultra"]]}
+    for m, n, h, v in (
+        ("gpt-7-zeta", "GPT-7-Zeta", False, "text image"), ("gpt-6-sol", "GPT-6-Sol", False, "text image"), ("gpt-6.2-sol", "GPT-6.2-Sol", False, "text image"),
+        ("gpt-6-luna", "GPT-6-Luna", False, "text image"), ("gpt-6-review", "GPT-6-Review", True, "text image"), ("gpt-6-cega", "GPT-6-Cega", False, "text"))
+]}  # fmt: skip
+CLAUDE = '{"type": "system", "subtype": "init"}\n' + json.dumps({"type": "control_response", "response": {"response": {"models": [
+    {"value": v, "displayName": n, "supportedEffortLevels": e.split()} if e else {"value": v, "displayName": n}
+    for v, n, e in (("default", "Default (recommended)", TUDO), ("opus", "Opus 5.6", TUDO), ("sonnet", "Sonnet 5.6", TUDO), ("haiku", "Haiku 5.5", TUDO),
+                    ("claude-fable-5-2", "Fable 5.2", TUDO), ("claude-opus-4-8", "Opus 4.8", TUDO), ("claude-opus-4-6", "Opus 4.6", "low medium high max"),
+                    ("claude-haiku-4-5-20251001", "Haiku 4.5", ""))
+]}}}) + "\n"  # fmt: skip
+AGY = "Available models:\n" + "".join(
+    f"{id}-{e}\t{nome} ({e.title()}) - x\n"
+    for id, nome, niveis in (("gemini-4-carbon", "Gemini Carbon", "low medium high"), ("gemini-4-hydrogen", "Gemini Hydrogen", "low medium high xhigh"),
+                             ("gemini-4-neon", "Gemini Neon", "low medium high xhigh"), ("claude-opus-5-5", "Claude Opus 5.5", "low medium high"),
+                             ("gemini-4-orchestrator", "Gemini Orchestrator", "low"))
+    for e in niveis.split()
+)  # fmt: skip
+LISTA = {
+    e: [m for m in achados if not modelos.FORA.search(m.nome)]
+    for e, achados in (("chatgpt", modelos.le_chatgpt(CODEX)), ("claude-code", modelos.le_claude(CLAUDE)), ("antigravity", modelos.le_antigravity(AGY)))
+}
+
+
+class Modelos(unittest.TestCase):
+    """O que cada assinatura oferece e como a escolha é guardada."""
+
+    def setUp(self):
+        self.pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(self.pasta.cleanup)
+        arquivo = lambda nome: Path(self.pasta.name) / nome  # noqa: E731
+        for p in (mock.patch.dict(modelos.lista, LISTA), mock.patch.object(modelos, "ARQUIVO", arquivo("modelos.json")),
+                  mock.patch.object(motores, "ORDEM", arquivo("motor.txt")), mock.patch.object(motores.confianca, "acha", lambda p: p)):  # fmt: skip
+            p.start()
+            self.addCleanup(p.stop)
+
+    def colunas(self, empresa):
+        return [[m.nome for m in coluna] for coluna in modelos.colunas(empresa)]
+
+    def test_do_mais_leve_ao_mais_forte_com_o_mais_novo_de_cada_familia_na_frente(self):
+        self.assertEqual(self.colunas("chatgpt"), [["Luna 6", "Sol 6.2", "Zeta 7"], ["Sol 6"]], "escondido e o que não vê a tela ficam fora; família nova vai para o fim")
+        self.assertEqual(self.colunas("claude-code"), [["Haiku 5.5", "Sonnet 5.6", "Opus 5.6"], ["Haiku 4.5", "Opus 4.8", "Opus 4.6"]], "sem o Fable, que cobra à parte")
+        self.assertEqual(self.colunas("antigravity"), [["Hydrogen", "Neon", "Carbon", "Opus 5.5"], []])
+
+    def test_quanto_cada_um_pode_pensar(self):
+        self.assertEqual(modelos.niveis("chatgpt", "gpt-6-luna"), tuple(TUDO.split()), "sem o ultra, que chama vários agentes")
+        self.assertEqual(modelos.niveis("claude-code", "claude-haiku-4-5-20251001"), ("low",))
+        self.assertEqual(modelos.niveis("antigravity", "gemini-4-carbon"), ("low", "medium", "high"))
+
+    def test_a_escolha_vai_e_volta(self):
+        for espec in ("chatgpt:gpt-6-luna", "chatgpt:gpt-6.2-sol@high", "claude-code:opus@max", "antigravity:gemini-4-neon-xhigh", "antigravity:claude-opus-5-5-low"):
+            self.assertEqual(modelos.junta(*modelos.separa(espec)), espec)
+        self.assertEqual(modelos.separa("antigravity:gemini-4-neon-xhigh"), ("antigravity", "gemini-4-neon", "xhigh"))
+        self.assertEqual(modelos.separa("claude-code:opus@tudo"), ("claude-code", "opus", "low"), "escrito errado em motor.txt")
+
+    def test_nivel_que_o_modelo_nao_tem_vira_o_mais_proximo(self):
+        for empresa, id, pedido, fica in (("antigravity", "gemini-4-carbon", "max", "-high"), ("claude-code", "claude-opus-4-6", "xhigh", "@high"),
+                                          ("claude-code", "claude-haiku-4-5-20251001", "max", ""), ("chatgpt", "modelo-que-nao-conheco", "max", "@max")):  # fmt: skip
+            self.assertEqual(modelos.junta(empresa, id, pedido), f"{empresa}:{id}{fica}")
+
+    def test_nomes_curtos(self):
+        for espec, nome in (("chatgpt:gpt-6.2-sol@high", "Sol 6.2 (muito)"), ("claude-code:haiku", "Haiku 5.5"), ("antigravity:gemini-4-neon-low", "Neon"),
+                            ("chatgpt:gpt-9-nova", "Nova 9"), ("gemini:gemini-3-flash-preview", "Flash preview 3")):  # fmt: skip
+            self.assertEqual(modelos.nome(espec), nome)
+
+    def test_quem_pensa_mais_ou_e_mais_forte_tem_mais_tempo(self):
+        for espec, demora, folga in (("chatgpt:gpt-6-luna", 1, 1), ("chatgpt:gpt-6.2-sol", 1, 3), ("chatgpt:gpt-6-luna@high", 3, 3), ("claude-code:opus@max", 4, 12),
+                                     ("antigravity:gemini-4-hydrogen-low", 1, 1), ("antigravity:gemini-4-hydrogen-medium", 2, 2)):  # fmt: skip
+            self.assertEqual((modelos.demora(espec), modelos.folga(espec)), (demora, folga), espec)
+
+    def test_a_lista_fica_guardada_e_resposta_vazia_nao_apaga_a_que_havia(self):
+        self.assertTrue(modelos.velha())
+        self.assertTrue(modelos.guarda("chatgpt", modelos.le_chatgpt(CODEX)))
+        self.assertFalse(modelos.velha())
+        self.assertFalse(modelos.guarda("claude-code", []))
+        antes = dict(modelos.lista)
+        modelos.lista.update(modelos.de_fabrica())
+        self.assertEqual(self.colunas("claude-code"), [["Haiku", "Sonnet", "Opus"], []])
+        modelos.carrega()
+        self.assertEqual(modelos.lista, antes)
+        for ruim in ("estragado", "[]", '{"chatgpt": [["so-id"]]}'):
+            modelos.ARQUIVO.write_text(ruim, "utf-8")
+            modelos.carrega()
+            self.assertEqual(modelos.lista, antes)
+        ontem = rapido.time.time() - modelos.UM_DIA_S - 9
+        rapido.os.utime(modelos.ARQUIVO, (ontem, ontem))
+        self.assertTrue(modelos.velha())
+
+    def test_uma_empresa_que_nao_responde_nao_atrapalha_as_outras(self):
+        def caiu():
+            raise OSError("sem internet")
+
+        chegou = threading.Semaphore(0)
+        with mock.patch.dict(uso.MODELOS, {"chatgpt": caiu, "claude-code": lambda: LISTA["claude-code"][:1]}):
+            uso.consulta_modelos(["chatgpt", "claude-code"], chegou.release)
+            self.assertTrue(chegou.acquire(timeout=5))
+        self.assertEqual((modelos.lista["chatgpt"], modelos.lista["claude-code"]), (LISTA["chatgpt"], LISTA["claude-code"][:1]))
+
+    def test_motor_txt(self):
+        luna, haiku, hydrogen = modelos.PADRAO
+        self.assertEqual(motores.le_ordem(), (modelos.PADRAO, []), "sem o arquivo")
+        for texto, ordem, fora in (
+            (f"{hydrogen}\n{luna}\n{haiku}\n", [hydrogen, luna, haiku], []),
+            (f"{luna}\n- claude-code:opus@high\n\nrabisco\n", [luna], ["claude-code:opus@high", hydrogen]),
+            ("gemini:gemini-3-flash-preview\n", ["gemini:gemini-3-flash-preview"], modelos.PADRAO),
+        ):
+            motores.ORDEM.write_text(texto, "utf-8")
+            self.assertEqual(motores.le_ordem(), (ordem, fora), texto)
+        motores.salva_ordem(["claude-code:opus@high", hydrogen], [luna])
+        self.assertEqual(motores.le_ordem(), (["claude-code:opus@high", hydrogen], [luna]))
+        with mock.patch.object(motores.confianca, "acha", lambda p: p != "agy.exe" and p):
+            self.assertEqual(motores.le_ordem(), (["claude-code:opus@high"], [luna]), "sem o Antigravity instalado")
 
 
 class Contencao(unittest.TestCase):
@@ -1239,6 +1535,10 @@ class Contencao(unittest.TestCase):
             self.assertFalse([a for a in argv if "skip-permissions" in a])
             self.assertNotIn("SEGREDO", " ".join(argv) + "".join(f.read_text("utf-8") for f in c.pasta.iterdir()))
             self.assertEqual(extra, {"FREEFALL_PONTE": "SEGREDO"})
+            for modelo, esperado in (("haiku", ["haiku", "low"]), ("claude-opus-4-8@max", ["claude-opus-4-8", "max"])):
+                c.modelo = modelo
+                argv = c.comando()[0]
+                self.assertEqual([argv[argv.index(o) + 1] for o in ("--model", "--effort")], esperado)
 
     def test_ponte_exige_senha_e_so_age_durante_a_tarefa(self):
         p = agentes.Ponte()

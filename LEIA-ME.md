@@ -4,10 +4,13 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 
 ## Uso
 - Atalhos na Área de Trabalho: "Freefall Voz (REAL)" age de verdade; "Freefall Voz (simulado)" só mostra o que faria.
-- O pop-up abre ouvindo. Toque curto no Ctrl, sozinho (serve o esquerdo ou o direito): pausa e retoma; numa pergunta, autoriza; durante a leitura, cala. Ctrl+C, Ctrl+clique e zoom não contam. ✕ fecha.
-- Para interromper uma tarefa: diga "para" ou aperte Esc duas vezes.
+- O pop-up abre ouvindo. ✕ fecha.
+- **Pausar** (botão na barra) vale a qualquer momento: ouvindo, depois de falar, no meio de uma tarefa, com uma pergunta na tela ou durante a leitura. Desliga o microfone, para o que estiver sendo feito em até 1 s e esquece o que foi dito, porque podia ser conversa com outra pessoa. **Voltar** retoma.
+- Toque curto no Ctrl, sozinho (serve o esquerdo ou o direito): também pausa e retoma, menos em dois casos. Numa pergunta, autoriza; durante a leitura, cala. Ctrl+C, Ctrl+clique e zoom não contam.
+- Pausar por voz: "pausa a escuta", "para de ouvir", "desliga o microfone" ou "Freefall, pausa". Voltar, só pelo botão ou pelo Ctrl, porque o microfone está desligado. "Pausa" sozinho não vale: pode ser a resposta de um cartão.
+- Para interromper uma tarefa e continuar ouvindo: diga "para" ou aperte Esc duas vezes.
 - Se não reagir, comece com "Freefall": aí sempre vale como pedido. Só "Freefall" responde "Pode falar", e a próxima frase vale.
-- Clique no nome azul (assinatura e modelo em uso): abre o painel para trocar de assinatura, modelo e modo, ligar o Fast, ver o consumo, ligar a leitura e trocar a voz. Assinatura, modelo e voz ficam guardados em `motor.txt` e `ajustes.json`; modo e Fast, não.
+- **⚙** (ou o nome azul) abre as configurações, explicadas em "Engrenagem". Assinaturas, modelos e voz ficam guardados em `motor.txt` e `ajustes.json`; modo e Fast, não.
 
 ## Modos (o pop-up sempre abre no cuidadoso)
 | Modo | O que escuta | O que pergunta antes |
@@ -35,7 +38,7 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 | "clica em Entrar" | clica, se houver um só botão com esse nome. Enviar, apagar e pagar passam pela IA, que pergunta (menos na permissão total) |
 | "digita bom dia", "copia isso", "cola aqui", "desfaz isso", "seleciona tudo", "salva o documento", "aperta enter", "tira um print", "aumenta o zoom" | texto e teclas |
 | "aumenta o volume", "tira o som", "pausa a música", "próxima música" | som |
-| "modo rápido", "usa o Claude", "modelo mais forte", "esquece tudo" | muda o próprio Freefall |
+| "modo rápido", "usa o Claude", "modelo mais forte", "para de ouvir", "esquece tudo" | muda o próprio Freefall |
 
 - O que não se encaixa vai para a IA. "Abre o YouTube e clica no primeiro vídeo": o site abre na hora e a IA faz o resto.
 - As notas do Anki vão pela tecla que o próprio botão anuncia, só para a janela dele, com o Anki na frente.
@@ -60,15 +63,28 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - A IA recebe os últimos 12 pedidos e as regras ditas por voz. Vale como regra a frase que o programa reconhece (`conversa.py`) e também a que a própria IA aceitar respondendo "Combinado".
 - Fica só na memória do programa. Some com "esquece tudo", ao fechar o pop-up ou depois de 30 minutos parado.
 
-## Assinaturas e modelos (do mais rápido ao mais forte)
-| Assinatura | Como entra | Modelos |
-|---|---|---|
-| ChatGPT | programa oficial Codex, pelo suporte do próprio Freefall | Luna, Terra, Astra |
-| Claude | programa oficial Claude Code, com duas ferramentas locais | Haiku, Sonnet, Opus |
-| Antigravity | entrada oficial `agy acp`, com as mesmas duas ferramentas | Hydrogen, Neon, Carbon (ordem deduzida: o Google não publica uma) |
+## Engrenagem ⚙: assinaturas e modelos
+Uma coluna para cada assinatura. Tudo vale na hora, inclusive com o pop-up pausado.
+- **Nome**: clique para usar agora. A que estava em uso vira a 1ª reserva.
+- **Consumo**: o que o programa oficial da empresa informa (`uso.py`); nenhum modelo é chamado. Os limites são os do uso normal de cada plano.
+- **1ª reserva, 2ª reserva, desligada**: cada clique passa para o seguinte. A reserva assume se a anterior falhar ou chegar no limite, e repete o pedido sozinha, desde que nada tenha sido feito. A desligada nunca assume.
+- **Modelo**: em cima, os mais leves; embaixo, os mais fortes; à direita, as versões anteriores.
+- **Quanto pensa antes de agir**: de "pouco" (padrão) a "máx.". Aparece só o que o modelo aceita. Quem pensa mais demora mais, gasta mais do plano e recebe de 2 a 4 vezes mais tempo antes de o programa passar para a reserva.
+- Embaixo, o que vale para todas: modo, Fast do ChatGPT, leitura e voz.
 
-- Ordem padrão: ChatGPT, Claude, Antigravity. ChatGPT primeiro para não gastar o limite do Claude Code. Se uma falha, passa para a próxima e repete o pedido sozinho, desde que nada tenha sido feito.
-- Os limites são os mesmos do uso normal de cada plano. O consumo do painel é o que cada programa oficial informa (`uso.py`); nenhum modelo é chamado.
+| Assinatura | Como entra | Modelos em 29/12/2026 (padrão em negrito) | Tempo da nota de um cartão |
+|---|---|---|---|
+| ChatGPT | programa oficial Codex, pelo suporte do próprio Freefall | **Luna 6**, Terra 6.1, Sol 6.2, Astra 6.3; anteriores: Luna 5.6, Sol 6 e 6.1, Astra 6 e 6.2 | Luna e Sol, 3,2 s; Astra, 3,7 s; Terra, 5,6 s |
+| Claude | programa oficial Claude Code, com duas ferramentas locais | **Haiku 5.5**, Sonnet 5.6, Opus 5.6; anteriores: Haiku 4.5, Sonnet 5 e 5.5, Opus 4.6 a 5.5 | os três atuais, de 1,2 a 1,6 s; Haiku 4.5, 5,7 s |
+| Antigravity | entrada oficial `agy acp`, com as mesmas duas ferramentas | **Hydrogen**, Helium, Neon, Carbon, Sonnet 5.5, Opus 5.5 (ordem deduzida: o Google não publica uma) | Helium e Sonnet, 2,6 s; Hydrogen e Opus, 3,3 s; Neon e Carbon, 4,5 s |
+
+- Tempos: média de só dois cartões inventados por modelo, pensando pouco. Pensar "muito" somou até 2 s; no "máx." houve nota de 7,9 s. Todas as notas saíram certas, até com os modelos mais leves.
+- A OpenAI descreve o Terra 6.1 como o que se destaca em "visual understanding and computer use" (texto da lista do Codex, 29/12/2026).
+- Quem dá a lista são os programas oficiais, uma vez por dia, quando a engrenagem é aberta. Ela fica em `modelos.json` (só nomes); para pedir outra, apague esse arquivo. Se um modelo antigo for aposentado, o pop-up avisa.
+- **Fora da lista**: Fable, porque o Claude responde que ele exige créditos pagos à parte do plano; os orquestradores do Antigravity e o nível "ultra" do ChatGPT, que dividem a tarefa entre vários agentes; o modo rápido do próprio Claude, cobrado à parte.
+- Por voz: "usa o Claude" e "modelo mais rápido", "médio" ou "mais forte" (Luna, Terra e Astra; Haiku, Sonnet e Opus; Hydrogen, Neon e Carbon). O quanto pensa só muda na engrenagem.
+- `motor.txt`: uma assinatura por linha, na ordem em que assumem, como `chatgpt:gpt-6.2-sol@high`. "-" na frente é desligada. Níveis: low, medium, high, xhigh e max; no Antigravity, eles já fazem parte do nome (`antigravity:gemini-4-neon-high`).
+- Ordem padrão: ChatGPT, Claude, Antigravity. ChatGPT primeiro para não gastar o limite do Claude Code.
 - Decisão: nunca ler nem copiar login ou token. Claude e Antigravity não podem ser usados como "modelo escondido" de outro programa (termos lidos em 27/12/2026), por isso o programa oficial é que conduz a tarefa. A Anthropic não tem página que trate de `claude -p` em script pessoal.
 - O Codex desta pessoa passa pelo `codex-lb`, que dobrava a espera. Só aqui ele fala direto com o ChatGPT (`DIRETO` em `motores.py`); a configuração do Codex não mudou.
 - API do Gemini: fora do uso normal. Para voltar, pôr `gemini:gemini-3-flash-preview` em `motor.txt` (chave em `chave.dat`, trocada por `configurar-chave.ps1`).
@@ -110,10 +126,11 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - A nota por ferramenta do complemento do Anki (`gui_answer_card`) continua desligada: não é necessária.
 
 ## Arquivos
-- `rapido.py` pop-up; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `microfone.py` abre o microfone e separa as falas; `ouvido.py` transforma a fala em texto; `avalia.py` corrige os cartões; `termos.py` e `termos.txt` consertam a grafia dos termos; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo.
+- `rapido.py` pop-up; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `microfone.py` abre o microfone e separa as falas; `ouvido.py` transforma a fala em texto; `avalia.py` corrige os cartões; `termos.py` e `termos.txt` consertam a grafia dos termos; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo e lista de modelos; `modelos.py` nomes, ordem e quanto cada modelo pensa (`modelos.json` é a última lista).
 - `motores.py` ligação com o Freefall; `agentes.py` Claude e Antigravity; `juizo.py` regras locais; `olho.py` leitura do Windows; `confianca.py` só roda programa que ninguém mais pode trocar.
 - `tecla.txt` (opcional) troca a tecla: Ctrl direito, Insert, Pause, Scroll Lock ou Menu. Sem ele, vale qualquer Ctrl, porque o notebook da pessoa só tem o esquerdo. `ultimo.log`: registro da última sessão, com o que foi ouvido e por que foi aceito ou recusado.
-- Para voltar atrás: fechar o pop-up e extrair `versao-anterior-28-12-antes-da-paciencia.zip` por cima desta pasta (a versão antes de esperar as pausas, do corretor de termos e da correção em uma ida). `versao-anterior-28-12-antes-do-microfone.zip` é a de antes do detector de fala novo. `versao-anterior-28-12.zip` é a de antes do motor de voz novo e da permissão total. `versao-anterior-27-12.zip` é a de antes do modo rápido e do Anki.
+- Todas as versões estão no Git (repositório privado `freefall-voz` no GitHub). Decisões, cuidados e pendências para quem for continuar: `CONTEXTO-DO-PROJETO.md`.
+- Para voltar atrás sem o Git: fechar o pop-up, apagar `motor.txt` (a versão antiga não entende os níveis) e extrair `versao-anterior-29-12-antes-da-engrenagem.zip` por cima desta pasta. `versao-anterior-28-12-antes-da-paciencia.zip` é a de antes de esperar as pausas, do corretor de termos e da correção em uma ida. `versao-anterior-28-12-antes-do-microfone.zip` é a de antes do detector de fala novo. `versao-anterior-28-12.zip` é a de antes do motor de voz novo e da permissão total. `versao-anterior-27-12.zip` é a de antes do modo rápido e do Anki.
 - Freefall 0.3.2 em `.venv`, código oficial sem alteração: https://github.com/walidboulanouar/freefall (tag v0.3.2). Se atualizar, rodar os testes: as trocas são feitas na memória.
 - Ideias trazidas do BUA Dive 3.0.0 (MIT, https://github.com/AliSharjeell/BUADive), reescritas aqui: comandos sem IA, lista numerada dos botões para a IA, abrir pelo nome, memória da sessão e permissão total. Não vieram: desenho, Blender e jogos.
 
@@ -134,15 +151,19 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - Um modelo mais forte, respondendo pela tela, seguiu dando "De novo" em cartões que ninguém tinha respondido (visto no ensaio).
 - Com a leitura ligada, o que era dito por cima dela se perdia, e o começo da leitura contava como começo da resposta.
 - Uma assinatura que travava prendia o pedido (visto: 50 s). Sem sinal de vida por 25 s, ou 12 s na nota de um cartão, passa para a próxima.
+- Durante uma tarefa, o clique no botão de pausa passava através do pop-up. Agora só o clique da própria IA passa.
+- Com o ChatGPT pensando, a pausa só valia quando ele respondesse. O que era dito logo depois de voltar se perdia, e o pedido cortado podia voltar sozinho.
+- Trocar de assinatura no meio de uma tarefa que falhava devolvia para a que tinha acabado de ser largada.
 
 ## Testes
 - `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`) e `teste_microfone.py` (detector de fala real, sem abrir microfone).
-- São 178 testes (108 + 38 + 6 + 26). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
+- São 211 testes (134 + 44 + 6 + 27). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
 - Oito comandos no ruído imitado do Lark A1, pelo pop-up inteiro: 0,45 s da fala à ação, pior caso 0,52 s.
 - Revisão de cartões inteira em tempo real, com a regra dita por voz, leitura simulada e ChatGPT Terra: 3 de 3 na última rodada, com respostas começando antes de a leitura acabar. Com Claude Haiku, sem leitura: 3 de 4. A que falhou foi o modelo de voz, que escreveu hipo onde foi dito hiper.
 - Feito também na tela de verdade, com janelas de teste: clicar, ditar, rolar, minimizar, trazer, fechar, trocar de aba e autorizar com o Ctrl (apertado por programa). E com as três IAs de verdade em uma tela falsa do Anki: regra por voz, comparação e nota.
 - Comandos novos falados por cinco vozes sintéticas: 94% viraram a ação certa sem ruído e 83% com ruído de sala. É um número otimista, porque as frases foram ajustadas com essas mesmas gravações.
-- Não testado: a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
+- Com as IAs de verdade, tela e mouse falsos (29/12/2026): os 26 modelos da lista clicaram em um desenho sem nome, com erro de até 7 pixels, e a pausa no meio da tarefa parou de 0,25 a 0,95 s depois nas três assinaturas. O Luna (6 e 5.6) às vezes clica de novo quando a tela quase não muda; a versão anterior também fazia isso.
+- Não testado: a pausa e a engrenagem com a voz da pessoa e no uso real, o nível "extra" em cada modelo, a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
 
 ## Remover
 Apagar esta pasta, a pasta `.freefall` do usuário (onde estão os modelos de voz) e os atalhos. O BUA Dive não é afetado.

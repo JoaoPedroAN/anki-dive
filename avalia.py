@@ -18,11 +18,12 @@ import anki
 import juizo
 import leitor
 import microfone
+import modelos
 import motores
 import termos
 from conversa import conversa, e_combinado, pede_correcao
 
-ESPERA_S = 12  # sem nota nesse tempo, a próxima assinatura assume
+ESPERA_S = 12  # sem nota nesse tempo, a próxima assinatura assume; quem pensa mais tem mais
 SEGURA_S = 0.6  # depois de 1 s de silêncio a IA já avalia, mas o cartão espera mais isto para virar: a pessoa pode lembrar do resto
 VER_S, VER_ERRO_S = 1.0, 2.0  # quanto a resposta fica na tela antes da nota: certa; errada ou incompleta
 LENDO_S = 40  # a nota de quem errou espera a leitura da resposta certa, até este limite
@@ -162,7 +163,7 @@ async def _nota(cerebro, regras: list[str], pergunta: str, certa: str, dito: str
         return "bom", "Igual à resposta do cartão."
     regras = "\n".join(f'- "{r}"' for r in regras)
     ida = asyncio.create_task(cerebro.escreve(_PEDIDO.format(pergunta=pergunta, certa=certa[:3000], dito=dito, regras=regras)))
-    ate = time.monotonic() + ESPERA_S
+    ate = time.monotonic() + ESPERA_S * modelos.demora(cerebro.provider.name)
     while not ida.done() and not cerebro.killswitch.stopped and time.monotonic() < ate:
         await asyncio.wait({ida}, timeout=0.1)
     if not ida.done():

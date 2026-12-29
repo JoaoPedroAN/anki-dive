@@ -30,28 +30,25 @@ import anki
 import confianca
 import janelas
 import juizo
+import modelos
 from conversa import conversa, e_combinado
 from olho import PAPEIS, Olho
 
 AQUI = Path(__file__).resolve().parent
 ORDEM = AQUI / "motor.txt"
-# Três modelos de cada empresa, do mais rápido e barato ao mais forte.
-MODELOS = {
-    "chatgpt": (("Luna", "gpt-6-luna"), ("Terra", "gpt-6.1-terra"), ("Astra", "gpt-6.3-astra")),
-    "claude-code": (("Haiku", "haiku"), ("Sonnet", "sonnet"), ("Opus", "opus")),
-    "antigravity": (("Hydrogen", "gemini-4-hydrogen-low"), ("Neon", "gemini-4-neon-low"), ("Carbon", "gemini-4-carbon-low")),
-}  # fmt: skip
-PADRAO = [f"{e}:{m[0][1]}" for e, m in MODELOS.items()]
 NOMES = {"chatgpt": "ChatGPT", "claude-code": "Claude", "antigravity": "Antigravity", "gemini": "API Gemini"}
 PROGRAMAS = {"chatgpt": "codex.exe", **{v: c.programa for v, c in agentes.TIPOS.items()}}
 # O Codex da pessoa pode passar por um programa intermediário, que dobra a
 # espera. Só aqui, ele fala direto com o ChatGPT.
 DIRETO = ["-c", 'openai_base_url="https://chatgpt.com/backend-api/codex"']
-ESPERA_CHATGPT_S = 20  # o modelo mais rápido; os outros pensam mais
+# Estes três são do modelo padrão pensando pouco: `modelos.folga` e `demora` dizem quantas vezes mais dar aos outros.
+ESPERA_CHATGPT_S = 20
 LIMITE_S = 240  # tarefa conduzida pelo Claude ou Antigravity
-SEM_SINAL_S = 25  # o Claude ou o Antigravity calado por tanto tempo travou; os modelos fortes têm o triplo
+SEM_SINAL_S = 25  # o Claude ou o Antigravity calado por tanto tempo travou
 LIMITE_LIVRE_S = 900  # com permissão total, qualquer assinatura pode ir até aqui
 BOTOES = 100  # quantos botões e campos da tela vão na lista para a IA
+PAUSA = "pausado"  # por que a tarefa parou, quando foi a pessoa que pausou
+MORRE_S = 0.3  # quanto a tarefa mandada parar tem para acabar sozinha
 SIMULADO = (
     "\nThis is a simulation: nothing really runs and the screen never changes. Send the whole list of commands once, "
     "then say in one sentence what would happen."
@@ -62,21 +59,19 @@ def nome(espec: str) -> str:
     return NOMES.get(split_spec(espec)[0], espec)
 
 
-def modelo(espec: str) -> str:
-    """ "claude-code:haiku" -> "Haiku" """
-    empresa, id = split_spec(espec)
-    return next((n for n, m in MODELOS.get(empresa, ()) if m == id), id)
+def le_ordem() -> tuple[list[str], list[str]]:
+    """(a assinatura em uso e as reservas, na ordem; as desligadas), só com programas
+    instalados. Em motor.txt vai uma por linha, e "-" na frente é desligada."""
+    linhas = [li.strip() for li in ORDEM.read_text("utf-8-sig").splitlines()] if ORDEM.exists() else []
+    empresa = lambda m: split_spec(m)[0]  # noqa: E731
+    vale = lambda m: empresa(m) == "gemini" or empresa(m) in NOMES and confianca.acha(PROGRAMAS[empresa(m)])  # noqa: E731
+    ordem = [m for m in dict.fromkeys(li for li in linhas if empresa(li) in NOMES) or modelos.PADRAO if vale(m)]
+    fora = {empresa(m): m for m in [*modelos.PADRAO, *(li[1:].strip() for li in linhas if li.startswith("-"))]}
+    return ordem, [m for e, m in fora.items() if e not in map(empresa, ordem) and vale(m)]
 
 
-def le_ordem() -> list[str]:
-    """motor.txt (um por linha) ou a ordem padrão, só com programas instalados."""
-    linhas = ORDEM.read_text("utf-8-sig").splitlines() if ORDEM.exists() else []
-    ordem = list(dict.fromkeys(li.strip() for li in linhas if split_spec(li.strip())[0] in NOMES)) or PADRAO
-    return [m for m in ordem if split_spec(m)[0] == "gemini" or confianca.acha(PROGRAMAS[split_spec(m)[0]])]
-
-
-def salva_ordem(ordem: list[str]) -> None:
-    ORDEM.write_text("\n".join(ordem) + "\n", "utf-8")
+def salva_ordem(ordem: list[str], fora: list[str]) -> None:
+    ORDEM.write_text("".join(li + "\n" for li in [*ordem, *("- " + m for m in fora)]), "utf-8")
 
 
 pedido = ""  # o que está sendo feito agora
@@ -144,8 +139,11 @@ class ChatGPT(chatgpt.ChatGPTProvider):
 
 
 def chat(modelo: str, config=None) -> ChatGPT:
-    espera = ESPERA_CHATGPT_S * (1 if modelo == MODELOS["chatgpt"][0][1] else 3)
-    return ChatGPT(modelo, workdir=str(agentes.PASTA / "chatgpt-workdir"), turn_timeout_s=espera)
+    espec = f"chatgpt:{modelo}"
+    _, id, nivel = modelos.separa(espec)
+    m = ChatGPT(id, effort=nivel, workdir=str(agentes.PASTA / "chatgpt-workdir"), turn_timeout_s=ESPERA_CHATGPT_S * modelos.folga(espec))
+    m.name = espec  # com o quanto pensa: as outras esperas saem daqui
+    return m
 
 
 # ------------------------------------------------------ Claude e Antigravity
@@ -230,6 +228,7 @@ _VAI_PARA_A_BARRA = ({"control", "l"}, {"control", "t"}, {"control", "n"}, {"opt
 olho = None
 ao_falar = print  # quem mostra a resposta para a pessoa
 atalho = None  # faz o pedido sem passar pela tela, ou devolve None (avalia.py)
+passagem = lambda: None  # noqa: E731  (a IA vai olhar ou clicar em um ponto da tela: o pop-up sai da frente por um instante)
 
 
 def generico(v) -> bool:
@@ -244,6 +243,7 @@ def _no_ponteiro(cmd) -> bool:
 class Cerebro(Brain):
     def __init__(self, *, provider, **k):
         super().__init__(provider=provider, **k)
+        self.cfg = replace(self.cfg, max_seconds=self.cfg.max_seconds * modelos.demora(provider.name))
         self.agente = self.liberado = None
         self.pergunta = ""
         self.contadas = 0  # quantas falas o modelo já recebeu
@@ -253,6 +253,7 @@ class Cerebro(Brain):
         self.decidindo = False  # há uma pergunta na tela, sobre uma ação que não depende do ponteiro
         self.elements, self.executa = Tabela(self.ring), self.executor.execute
         self.executor.execute = self._executa
+        self.posta, self.executor.backend.post = self.executor.backend.post, self._posta
         ordenado = self.gate.in_order_verdict
         self.gate.in_order_verdict = lambda cmd, v: v if agentes.livre.is_set() else ordenado(cmd, v)
         if isinstance(provider, Agente):
@@ -271,6 +272,12 @@ class Cerebro(Brain):
         novas, self.contadas = self.transcript[self.contadas :], len(self.transcript)
         return novas
 
+    def _posta(self, evento):
+        """Todo clique e movimento da IA sai por aqui, inclusive o que solta um botão preso."""
+        if evento.kind.startswith(("mouse", "scroll")):
+            passagem()
+        return self.posta(evento)
+
     # ------------------------------------------------------------- travas
     def interrupt(self, reason: str = "user input", *resto) -> None:
         """Encostar no touchpad ao responder uma pergunta não é assumir o
@@ -280,6 +287,7 @@ class Cerebro(Brain):
 
     def _alvo(self, cmd):
         """O que está agora sob o clique ou, para teclas, com o cursor."""
+        passagem()
         a = cmd.args
         if cmd.verb == "drag" or "x" in a:
             ponto = (a["x2"], a["y2"]) if cmd.verb == "drag" else (a["x"], a["y"])
@@ -406,11 +414,32 @@ class Cerebro(Brain):
         if agentes.livre.is_set():
             self.cfg = replace(self.cfg, max_seconds=LIMITE_LIVRE_S)
         r = atalho and await self._pelo_atalho(task)
-        r = r or await (super()._run(task) if self.agente is None else self._conduz(task))
+        r = r or await (self._ate_mandarem_parar(super()._run(task)) if self.agente is None else self._conduz(task))
         resposta = " ".join(self.said) or r.summary or ""
-        if r.status != "error" and agentes.IGNORADO not in resposta:
+        # O que a pausa cortou podia ser conversa com outra pessoa: não vai junto com o próximo pedido.
+        if r.status != "error" and agentes.IGNORADO not in resposta and self.killswitch.reason != PAUSA:
             conversa.anota(task, resposta if r.status in ("done", "asked") and resposta else f"({r.status})")
         return r
+
+    async def _ate_mandarem_parar(self, tarefa) -> RunResult:
+        """O Freefall só vê que mandaram parar quando o modelo escreve algo, e ele pode
+        passar muitos segundos pensando."""
+        tarefa = asyncio.create_task(tarefa)
+        try:
+            while not tarefa.done() and not self.killswitch.stopped:
+                await asyncio.wait({tarefa}, timeout=0.05)
+            await asyncio.wait({tarefa}, timeout=MORRE_S)
+            if tarefa.done():
+                return tarefa.result()
+        finally:
+            tarefa.cancel()
+            await asyncio.gather(tarefa, return_exceptions=True)
+        for w in self._watchers:
+            w.cancel()
+        self._watchers = []
+        await self._let_go_before_exit("run ended")
+        self.executor.release_all()
+        return RunResult("stopped", summary=self.killswitch.reason or "stopped")
 
     async def _pelo_atalho(self, task: str) -> RunResult | None:
         self.task = task
@@ -447,10 +476,10 @@ class Cerebro(Brain):
         maos = ponte().maos = Maos(self, inicio)
         self.contadas = len(self.transcript)
         partes = [contexto(), conversa.texto(), f'Spoken request: "{task}"' + (SIMULADO if self.cfg.dry_run else ""), await self._botoes()]
-        texto, limite = "\n".join(filter(None, partes)), LIMITE_LIVRE_S if agentes.livre.is_set() else LIMITE_S
+        texto = "\n".join(filter(None, partes))
+        limite = LIMITE_LIVRE_S if agentes.livre.is_set() else LIMITE_S * modelos.demora(self.provider.name)
         agente = asyncio.create_task(self.agente.pede(texto, self.ring.newest().jpeg))
-        empresa, modelo = split_spec(self.provider.name)
-        travou, sinal = False, SEM_SINAL_S * (1 if modelo == MODELOS.get(empresa, PADRAO)[0][1] else 3)
+        travou, sinal = False, SEM_SINAL_S * modelos.folga(self.provider.name)
         self.agente.vivo = time.monotonic()
         try:
             while not agente.done() and not self.killswitch.stopped and self.clock.now() - inicio < limite and not travou:

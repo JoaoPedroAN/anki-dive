@@ -58,6 +58,12 @@ def recebe(aparelho, som) -> None:
         aparelho._recebe(som[i : i + JANELA, None], JANELA, None, None)
 
 
+def espera(condicao, ate: float = 2.0) -> None:
+    fim = time.monotonic() + ate
+    while not condicao() and time.monotonic() < fim:
+        time.sleep(0.01)
+
+
 MOSTRAR, BOM = fala("mostrar - mostrar resposta (fa).wav", 0), fala("bom - clica em bom (f3).wav", 0)
 CONVERSA = np.tile(fala("nada - eletrocardiograma (fa).wav", 0), 12)
 
@@ -415,6 +421,31 @@ class Aparelho(unittest.TestCase):
             microfone.fecha()
             microfone.fecha()
         self.assertEqual((self.abertos[0].aberto, self.mic.fluxo, len(self.mic.fila)), (False, None, 0))
+
+    def test_pausa_vale_antes_de_o_pedido_acabar(self):
+        """A tarefa ainda está parando, e o microfone já não ouve nem é reaberto."""
+        self.mic.confere()
+        self.addCleanup(microfone.calado.clear)
+        ouvinte = microfone.Ouvinte(NS(chance=lambda onda: 0.9, zera=lambda: None))
+        with mock.patch.multiple(microfone, mic=self.mic, ouvinte=ouvinte):
+            for i in range(5):
+                ouvinte.feed(b"\x00\x10" * JANELA)
+            recebe(self.mic, sala(1))
+            self.assertTrue(ouvinte.fala and self.mic.fila)
+            microfone.cala()
+            recebe(self.mic, sala(1))
+            self.assertEqual(len(self.mic.fila), 0)
+            espera(lambda: self.mic.fluxo is None)
+            self.assertFalse(self.abertos[0].aberto, "desligado de verdade")
+            self.mic.chegou = 0
+            self.mic.confere()
+            self.assertEqual(len(self.abertos), 1, "não reabre durante a pausa")
+            microfone.ouve()
+            self.assertTrue(self.abertos[-1].aberto and len(self.abertos) == 2, "volta a ouvir na hora")
+            recebe(self.mic, sala(1))
+            self.assertTrue(self.mic.fila)
+            ouvinte.feed(bytes(2 * microfone.JANELA))
+            self.assertEqual(ouvinte.fala, [], "a fala que a pausa cortou não continua")
 
 
 if __name__ == "__main__":

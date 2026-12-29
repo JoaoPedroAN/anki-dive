@@ -81,6 +81,11 @@ _MODO = re.compile(
 _SOA_MODO = re.compile(r"\b(?:modo|movel|moro|mago|mogou) (rapido|cuidadoso)s?$")  # como às vezes é ouvido
 _TRAVAS = re.compile(r"(tir\w+|desl\w+|remov\w+)?(?:lig\w+|volt\w+|coloc\w+|bot[ae]|poe)?(?: todas)?(?: com)?(?: as)? travas(?: de volta| todas)?")
 _FAST = re.compile(rf"(?:{_ACENDE}|legal){_LIGA}(?: modo)? (?:fast|feste?|fast[eo])(?: do chat ?gpt| do codex)?")
+# "Pausa" sozinho pode ser a resposta de um cartão, ou o vídeo: vale com "Freefall" na frente.
+_PAUSAR = re.compile(
+    r"paus\w+(?: tudo)?(?: (?:o|a|os|as|esse|essa))? (?:freefall|free fall|escuta|microfone|hands? ?free|programa|pop ?up)"
+    r"|(?:par[ae]r?)(?: de)?(?: me)? (?:ouvir|escutar)|(?:deslig|desativ)\w+(?: o| a)? (?:microfone|escuta)"
+)
 _ESQUECE = re.compile(r"esquec\w+ (?:tudo|isso tudo|o que (?:a gente )?combin\w+|a conversa|as regras)|nova conversa|comec\w+ de novo a conversa")
 _TROCA = r"(?:us\w+|troc\w+|mud\w+|passa\w*|coloc\w+)"
 _EMPRESA = re.compile(_TROCA + _LIGA + r" (claude|cloud|chat ?gpt|gpt|antigravity|anti gravity|gemini)")
@@ -146,6 +151,8 @@ def emendado(texto: str, lado: str):
 
 def _uma(texto: str, lado: str, frente: bool, solto: bool):
     t = limpa(texto)
+    if _PAUSAR.fullmatch(t) or CHAMADO.match(texto) and re.fullmatch(r"paus(?:a|e|ar)", t):
+        return "pausar", ""
     if lado and (a := _anki(t, lado, frente, solto)):
         return a
     if a := _freefall(t):

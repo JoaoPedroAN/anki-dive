@@ -12,6 +12,7 @@ import contextlib
 import ctypes
 import heapq
 import math
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ MODELO, CERTO = "silero_vad.onnx", "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c607
 ao_trocar = lambda nome: None  # noqa: E731  (o pop-up avisa a pessoa)
 tocando = lambda: False  # noqa: E731  (a voz do computador está soando agora?)
 paciencia = lambda texto: ESPERA_S  # noqa: E731  (pelo que foi dito, quantos segundos de silêncio encerram a fala)
+calado = threading.Event()  # pausado: nada mais entra, mesmo que o aparelho ainda esteja desligando
 
 
 # ------------------------------------------------------------ há voz?
@@ -83,8 +85,11 @@ class Ouvinte:
         self.anuncia = False  # quem ouve chegou no meio da fala e não soube que ela começou
         self.fechada = False  # a fala que acabou de fechar ainda está sendo entendida
         self.limpas = 0  # quantas janelas de voz da última fala vieram sem o computador falando
+        self.cortada = False  # houve uma pausa: a fala aberta não continua
 
     def feed(self, pcm: bytes, *, emit_speech: bool = True) -> list[VADEvent]:
+        if self.cortada:
+            self.esquece()
         dados, passo, eventos = self.resto + pcm, 2 * JANELA, []
         inteiro = len(dados) // passo * passo
         self.resto, self.fechada = dados[inteiro:], False  # o som seguinte só vem depois de ela ser entendida
@@ -141,7 +146,7 @@ class Ouvinte:
 
     def esquece(self) -> None:
         """A fala que a pausa cortou não continua quando a pessoa voltar."""
-        self.fala, self.resto, self.com_voz = [], b"", False
+        self.fala, self.resto, self.com_voz, self.cortada = [], b"", False, False
         self.antes.clear()
         self.silero.zera()
 
@@ -218,6 +223,8 @@ class Microfone:
 
     def confere(self) -> None:
         """Abre o microfone padrão. Se ele mudou ou parou de mandar som, reabre."""
+        if calado.is_set():
+            return
         id = padrao()
         if self.fluxo is not None and id == self.id and time.monotonic() - self.chegou < CONFERE_S:
             return
@@ -244,6 +251,8 @@ class Microfone:
             ao_trocar(self.nome)
 
     def _recebe(self, dados, n, tempo, estado) -> None:
+        if calado.is_set():
+            return
         onda = dados[:, 0]
         pico = float(np.abs(onda).max())
         self.ganho = min(1.0, self.ganho * VOLTA, TETO / max(pico, 1e-9))
@@ -260,6 +269,22 @@ class Microfone:
 
 mic = Microfone()
 ouvinte: Ouvinte | None = None  # None: sem o Silero, vale o detector do Freefall
+
+
+def cala() -> None:
+    """A pessoa pausou: deixa de ouvir agora, sem esperar a tarefa parar. Não demora,
+    porque quem chama pode ser o vigia da tecla."""
+    calado.set()
+    mic.fila.clear()
+    if ouvinte is not None:
+        ouvinte.cortada = True  # quem a esquece é `feed`, que pode estar no meio dela
+    threading.Thread(target=mic.solta, daemon=True).start()
+
+
+def ouve() -> None:
+    """Volta a ouvir já: o som espera na fila até o pedido novo começar."""
+    calado.clear()
+    mic.confere()
 
 
 def fecha() -> None:

@@ -217,10 +217,11 @@ class Claude(Agente):
     def comando(self):
         config = {"type": "http", "url": self.ponte.endereco, "headers": {"Authorization": "Bearer ${FREEFALL_PONTE}"}}
         (self.pasta / "mcp.json").write_text(json.dumps({"mcpServers": {SERVIDOR: config}}), "utf-8")
-        (self.pasta / "instrucoes.txt").write_text(instrucoes(), "utf-8")
+        (self.pasta / "instrucoes.txt").write_text(instrucoes(self.grade), "utf-8")
+        modelo, _, nivel = self.modelo.partition("@")  # "opus@high"
         argv = [
             self.exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--model", self.modelo, "--effort", "low", "--system-prompt-file", str(self.pasta / "instrucoes.txt"),
+            "--model", modelo, "--effort", nivel or "low", "--system-prompt-file", str(self.pasta / "instrucoes.txt"),
             "--tools", "", "--allowedTools", f"mcp__{SERVIDOR}__executar,mcp__{SERVIDOR}__ver_tela",
             "--strict-mcp-config", "--mcp-config", str(self.pasta / "mcp.json"), "--setting-sources", "",
             "--disable-slash-commands", "--no-session-persistence",
