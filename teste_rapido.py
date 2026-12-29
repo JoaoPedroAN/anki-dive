@@ -33,6 +33,7 @@ import motores
 import rapido
 import termos
 import uso
+import visual
 from freefall.commands import parse_line
 from freefall.config import Config
 from olho import Alvo, Controle, Olho
@@ -949,17 +950,18 @@ class Tamanhos(Escuta):
     def test_o_anki_encosta_uma_vez_e_volta_quando_o_modo_acaba(self):
         f, feito, aberta = rapido.Forma(), [], [0]
         f.encosto = NS(h=0, encosta=lambda h, ate: feito.append((h, ate)) or setattr(f.encosto, "h", h), devolve=lambda: feito.append("volta"))
-        with mock.patch.object(anki, "janela", lambda: aberta[0]), mock.patch.object(rapido, "tamanho", "anki"):
-            f.arruma_o_anki(1200)
+        with mock.patch.object(anki, "janela", lambda: aberta[0]), mock.patch.object(rapido, "tamanho", "anki"), \
+             mock.patch.object(janelas, "area_util", lambda h: (0, 0, 1920, 1032)):  # fmt: skip
+            f.arruma_o_anki()
             self.assertEqual(feito, [], "o Anki ainda não está aberto")
             aberta[0] = 7
-            f.arruma_o_anki(1200)
-            f.arruma_o_anki(1200)
+            f.arruma_o_anki()
+            f.arruma_o_anki()
             self.assertEqual(feito, [(7, 1200)], "se a pessoa mudar a janela depois, fica como ela quer")
             aberta[0] = 9  # fechou e abriu de novo
-            f.arruma_o_anki(1200)
+            f.arruma_o_anki()
             rapido.tamanho = "regular"
-            f.arruma_o_anki(1200)
+            f.arruma_o_anki()
         self.assertEqual(feito, [(7, 1200), (9, 1200), "volta"])
 
 
@@ -982,7 +984,7 @@ class FalaAlto(Escuta):
 
     def test_so_fala_se_a_pessoa_ligar_e_sempre_mostra(self):
         self.assertEqual(self.ouvidas("Abri o PubMed."), [])
-        self.assertEqual(self.avisos(), [("fala", "Abri o PubMed.")])
+        self.assertEqual(self.avisos(), [("resposta", "Abri o PubMed.")])
         rapido.liga_falas(True)
         self.assertEqual(self.ouvidas("Abri o PubMed."), ["Abri o PubMed."])
         rapido.pausado.set()
@@ -1035,6 +1037,18 @@ class FalaAlto(Escuta):
         with mock.patch.object(rapido.winsound, "Beep"), mock.patch.object(rapido, "ESPERA_AUTORIZACAO_S", 0.1):
             asyncio.run(rapido.confirma("cmd", NS(reason="risk 1.00", action="confirm", force=False)))
         self.assertEqual(self.disse[0], 'Posso clicar em "Enviar"? Toque no Ctrl para autorizar.')
+
+    def test_repete_a_ultima_fala_mesmo_com_as_falas_desligadas(self):
+        rapido.diario.falas.clear()
+        rapido.para_a_ia("Repete o que você disse")
+        self.assertEqual((self.disse, self.avisos()[-1][1]), ([], "Ainda não falei nada nesta sessão"))
+        rapido.diario.disse("Difícil. Faltou a cetonemia.")
+        for n, texto in enumerate(("Repete o que você disse", "Lê a sua última resposta", "O que você falou?", "Fala de novo o que você disse", "Repita a última fala"), 1):
+            rapido.para_a_ia(texto)
+            self.assertEqual(self.disse, ["Difícil. Faltou a cetonemia."] * n, texto)
+        self.assertEqual(atalhos.entende("Repete", "pergunta", True), ("ler", ""), "sozinho, continua sendo o cartão")
+        self.assertEqual(atalhos.entende("Lê a resposta", "resposta", True), ("ler", "resposta"))
+        rapido.diario.falas.clear()
 
     def test_liga_e_desliga_por_voz(self):
         for texto, sim in (("Fala em voz alta", True), ("Para de falar", False), ("Quero ouvir as suas falas", True), ("Desliga a sua voz", False), ("Liga a sua voz", True), ("Fica quieto", False)):
@@ -1265,7 +1279,7 @@ class Popup(unittest.TestCase):
         p = rapido.Popup.__new__(rapido.Popup)
         p.estado, p.atravessa = "ouvindo", lambda sim: None
         self.addCleanup(rapido.muda_modo, "cuidadoso")
-        for modo, falta in (("total", rapido.COMO_CORRIGIR), ("cuidadoso", "ligue o ⚡")):
+        for modo, falta in (("total", rapido.COMO_CORRIGIR), ("cuidadoso", "ligue o modo rápido")):
             rapido.muda_modo(modo)
             p.recebe("sem nota", "Ceftriaxona")
             self.assertIn("Ceftriaxona", p.recado)
@@ -1273,9 +1287,12 @@ class Popup(unittest.TestCase):
 
     def test_mostra_o_fim_do_que_ouviu_enquanto_espera_o_resto(self):
         p = rapido.Popup.__new__(rapido.Popup)
-        p.fonte, p.L, p.estado, p.recado, p.recado_fim, p.recado_ate, p.atravessa = NS(measure=len), 58 + 80, "ouvindo", "", "", 0.0, lambda sim: None
+        p.estado, p.diario = "ouvindo", rapido.Diario()
         p.recebe("ouvi", "Ceftriaxona com azitromicina por sete dias e depois reavaliar com radiografia")
-        self.assertTrue(p.recado.startswith("...") and "com radiografia" in p.recado and p.recado.endswith(rapido.CONTINUE), p.recado)
+        c = p.cena()
+        self.assertEqual((c.titulo, c.texto, c.do_fim), (rapido.CONTINUE, "", True))
+        cortado = visual.encurta(c.apoio, len, 40, c.do_fim)
+        self.assertTrue(cortado.startswith("...") and cortado.endswith("com radiografia”"), cortado)
         self.assertGreater(p.recado_ate, rapido.time.monotonic())
         p.recebe("fazendo", "Ceftriaxona")
         self.assertEqual(p.recado_ate, 0.0, "a fala fechou: já não dá para continuar")
@@ -1334,7 +1351,7 @@ class Popup(unittest.TestCase):
 
     def test_pausado_so_mostra_que_esta_pausado(self):
         p = rapido.Popup.__new__(rapido.Popup)
-        p.fonte, p.L, p.estado, p.recado, p.recado_fim, p.recado_ate = NS(measure=len), 140, "fazendo", "Abri", "", rapido.time.monotonic() + 9
+        p.diario, p.estado, p.recado, p.recado_ate = rapido.Diario(), "fazendo", "Abri", rapido.time.monotonic() + 9
         rapido.pausado.set()
         p.recebe("pausado", "")
         self.assertLess(p.recado_ate, rapido.time.monotonic(), "sai o que estava escrito antes")
@@ -1346,10 +1363,19 @@ class Popup(unittest.TestCase):
 
     def test_durante_a_tarefa_o_popup_aceita_o_clique_da_pessoa_e_nao_o_da_ia(self):
         """O botão de pausa ficava lá, mas durante a tarefa o clique passava através dele."""
-        p, estilo = rapido.Popup.__new__(rapido.Popup), [0]
-        p.u32 = NS(GetWindowLongW=lambda h, n: estilo[0], SetWindowLongW=lambda h, n, v: estilo.__setitem__(0, v))
-        p.h, p.raiz, p.mostra, passa = 1, NS(after=lambda *a: None), lambda: None, lambda: bool(estilo[0] & 0x20)
-        p.atravessa(False)
+        p, estilos = rapido.Popup.__new__(rapido.Popup), {1: 0, 2: 0}  # duas janelas: o círculo e o balão
+        for nome, valor in (("alcas", [1, 2]), ("_u32", NS(GetWindowLongW=lambda h, n: estilos[h], SetWindowLongW=lambda h, n, v: estilos.__setitem__(h, v)))):
+            troca = mock.patch.object(visual, nome, valor)
+            troca.start()
+            self.addCleanup(troca.stop)
+        p.diario, p.raiz, p.mostra = rapido.Diario(), NS(after=lambda *a: None), lambda: None
+
+        def passa():
+            um, outro = (bool(e & 0x20) for e in estilos.values())
+            self.assertEqual(um, outro, "vale para todas as janelas do pop-up")
+            return um
+
+        visual.atravessa_todas(False)
         for estado in ("ouvindo", "fazendo", "pergunta", "pausado"):
             rapido.avisos.put((estado, "x"))
             p.atualiza()
@@ -1536,9 +1562,12 @@ class Popup(unittest.TestCase):
         """Antes de a lista chegar, a barra dizia só "Claude Haiku"."""
         self.escolhas("claude-code:haiku")
         p, montou = rapido.Popup.__new__(rapido.Popup), []
-        p.nome, p.monta_painel = "Claude Haiku", lambda: montou.append(1)
+        p.nome = "Claude Haiku"
+        p.recebe("modelos", "")  # com a engrenagem ainda fechada
+        self.assertEqual(p.nome, "Claude Haiku 5.5")
+        p.ajustes = NS(monta=lambda: montou.append(1))
         p.recebe("modelos", "")
-        self.assertEqual((p.nome, montou), ("Claude Haiku 5.5", [1]))
+        self.assertEqual(montou, [1])
 
     def test_modelo_por_voz_e_da_assinatura_em_uso(self):
         self.escolhas("antigravity:gemini-4-hydrogen-high", "claude-code:haiku")
@@ -1601,9 +1630,9 @@ class Popup(unittest.TestCase):
             ("You've hit your session limit", "chegou no limite do plano"), ("RESOURCE_EXHAUSTED: quota", "chegou no limite do plano"),
             ("the Codex CLI is not signed in", "precisa entrar na conta de novo"), ("Not logged in · Please run /login", "precisa entrar na conta de novo"),
             ("the Codex turn took longer than 20 s", "demorou demais"), ("caiu", "falhou"),
-            ("Codex error: The 'gpt-5' model is not supported when using Codex with a ChatGPT account.", "não aceita mais este modelo (escolha outro na ⚙)"),
-            ("There's an issue with the selected model (claude-opus-3). It may not exist or you may not have access to it.", "não aceita mais este modelo (escolha outro na ⚙)"),
-            ("Unknown model ID: gemini-2-low", "não aceita mais este modelo (escolha outro na ⚙)"),
+            ("Codex error: The 'gpt-5' model is not supported when using Codex with a ChatGPT account.", "não aceita mais este modelo (escolha outro na engrenagem)"),
+            ("There's an issue with the selected model (claude-opus-3). It may not exist or you may not have access to it.", "não aceita mais este modelo (escolha outro na engrenagem)"),
+            ("Unknown model ID: gemini-2-low", "não aceita mais este modelo (escolha outro na engrenagem)"),
         ):  # fmt: skip
             self.assertEqual(rapido.porque(erro), texto, erro)
 

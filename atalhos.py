@@ -92,6 +92,10 @@ _EMPRESA = re.compile(_TROCA + _LIGA + r" (claude|cloud|chat ?gpt|gpt|antigravit
 _MODELO = re.compile(rf"(?:{_TROCA}{_LIGA} )?modelo (?:mais )?(rapido|leve|barato|simples|medio|forte|avancado|inteligente)")
 _LEITURA = re.compile(r"(lig\w+|ativ\w+|desl\w+|desativ\w+|tir\w+|par\w+)" + _LIGA + r" leitura")
 # As falas da IA em voz alta. "Fala mais alto" é outra coisa: o volume.
+_REPETE_FALA = re.compile(
+    r"(?:rep[ei]t\w+|fal[ae]|diz|diga|le|leia) (?:de novo )?(?:o que (?:voce|vc|tu) (?:disse|falou|escreveu)|a? ?(?:sua|tua|ultima|sua ultima) (?:fala|resposta|frase))"
+    r"(?: de novo| em voz alta)*|(?:o )?que (?:foi que )?(?:voce|vc|tu) (?:disse|falou)"
+)
 _FALAS = re.compile(
     rf"(?:quero|queria|pode|vou) (?:te )?ouvir{_LIGA} suas (?:falas|respostas)|(?:fala|fale|falar|responde|responda|responder) em voz alta"
     rf"|(lig\w+|ativ\w+|desl\w+|desativ\w+|tir\w+){_LIGA} (?:sua (?:voz|fala)|suas (?:falas|respostas)|voz alta)|(par[ae]r?)(?: de)? falar(?: em voz alta)?|(fi(?:ca|que)) (?:quiet[oa]|mud[oa]|em silencio)"
@@ -127,6 +131,8 @@ def _freefall(t: str):
         if (m[1] or "").startswith(_SAIR):
             return "tamanho", "anterior"
         return "tamanho", "círculo" if m[2] or m[7] else "grande" if m[3] else "anki" if m[5] or m[8] else "regular"
+    if _REPETE_FALA.fullmatch(t):
+        return "repetir a fala", ""
     if m := _FALAS.fullmatch(t):
         return "falas", not (m[2] or m[3] or (m[1] or "").startswith(_SAIR))
     return None

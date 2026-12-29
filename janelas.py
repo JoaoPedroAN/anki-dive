@@ -38,6 +38,7 @@ _u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 _u32.GetWindowRect.argtypes = [wintypes.HWND, wintypes.LPRECT]
 _u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
 _u32.MonitorFromWindow.argtypes, _u32.MonitorFromWindow.restype = [wintypes.HWND, wintypes.DWORD], wintypes.HMONITOR
+_u32.MonitorFromPoint.argtypes, _u32.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], wintypes.HMONITOR
 _u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, wintypes.LPVOID]
 _u32.GetWindowPlacement.argtypes = _u32.SetWindowPlacement.argtypes = [wintypes.HWND, wintypes.LPVOID]
 _u32.IsZoomed.argtypes, _u32.ShowWindowAsync.argtypes = [wintypes.HWND], [wintypes.HWND, ctypes.c_int]
@@ -174,10 +175,18 @@ def _lados(r: wintypes.RECT) -> tuple[int, int, int, int]:
     return r.left, r.top, r.right, r.bottom
 
 
+def area_do_ponto(x: int = 0, y: int = 0) -> tuple[int, int, int, int]:
+    """O mesmo que `area_util`, para a tela mais perto do ponto. (0, 0) é sempre a principal."""
+    m = _Monitor(ctypes.sizeof(_Monitor))
+    _u32.GetMonitorInfoW(_u32.MonitorFromPoint(wintypes.POINT(x, y), 2), ctypes.byref(m))
+    return _lados(m.util)
+
+
 def area_util(h: int = 0) -> tuple[int, int, int, int]:
     """A tela em que a janela está, sem a barra de tarefas: esquerda, topo, direita e base."""
     m = _Monitor(ctypes.sizeof(_Monitor))
-    _u32.GetMonitorInfoW(_u32.MonitorFromWindow(h, 1), ctypes.byref(m))  # 1: a tela principal, se não estiver em nenhuma
+    if not _u32.GetMonitorInfoW(_u32.MonitorFromWindow(h, 1), ctypes.byref(m)):  # 1: a tela principal, se não estiver em nenhuma
+        _u32.GetMonitorInfoW(_u32.MonitorFromWindow(0, 1), ctypes.byref(m))  # a janela acabou de fechar
     return _lados(m.util)
 
 

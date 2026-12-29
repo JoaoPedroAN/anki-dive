@@ -10,19 +10,35 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - Pausar por voz: "pausa a escuta", "para de ouvir", "desliga o microfone" ou "Freefall, pausa". Voltar, só pelo botão ou pelo Ctrl, porque o microfone está desligado. "Pausa" sozinho não vale: pode ser a resposta de um cartão.
 - Para interromper uma tarefa e continuar ouvindo: diga "para" ou aperte Esc duas vezes.
 - Se não reagir, comece com "Freefall": aí sempre vale como pedido. Só "Freefall" responde "Pode falar", e a próxima frase vale.
-- **⚙** (ou o nome azul) abre as configurações, explicadas em "Engrenagem". Assinaturas, modelos e voz ficam guardados em `motor.txt` e `ajustes.json`; modo e Fast, não.
+- **Engrenagem** abre as configurações, explicadas mais abaixo. Assinaturas, modelos, voz, tamanho e lugar do pop-up ficam guardados em `motor.txt` e `ajustes.json`; modo e Fast, não.
+- Botões, da esquerda para a direita: raio (modo rápido), cadeado (permissão total), engrenagem, setas (tamanho) e ✕. O nome de cada um aparece com o mouse em cima.
+
+## Tamanhos
+Clique nas setas, abra a engrenagem ou diga "modo círculo", "tamanho regular", "modo grande" ou "modo Anki". A escolha vale na próxima abertura, e cada tamanho guarda o lugar para onde foi arrastado.
+
+| Tamanho | Como é | Letra das falas |
+|---|---|---|
+| Círculo | uma bolinha de 56 pontos. Um clique pausa e volta; arrastar muda de lugar; parar o mouse em cima mostra os outros botões. Quando há algo para ler, abre um balão ao lado | 28 |
+| Regular | barra de 700 x 64 | 28 |
+| Grande | barra de 1050 x 100, para ler de longe | 46 |
+| Ao lado do Anki | painel de 720 de largura, na altura da tela. O Anki encolhe para 1200 e volta como estava na saída | 52 |
+
+- **O que o sinal quer dizer**: anel verde, ouvindo; disco verde cheio, voz entrando; giro azul, fazendo; losango amarelo, pergunta (a barra ou o balão inteiro fica amarelo); placa vermelha, problema; microfone cortado, pausado. Fundo vinho é a permissão total. Cada um tem forma própria, para não depender da cor.
+- A letra só diminui quando o texto não cabe. Uma fala nunca é cortada, até umas 600 letras.
+- **Ao lado do Anki**: em cima, a nota (cor e barrinhas) e o que faltou; depois, o que o microfone ouviu e as falas anteriores. A fala fica na tela até a próxima. "Ouvir" lê a última em voz alta; "Ouvir sempre" lê todas. Com outro programa na frente, o painel dá lugar ao tamanho que estava em uso antes, para não tapar a tela, e volta junto com o Anki. "Sai do modo Anki" desfaz.
+- **Por que essas letras**: para ler sem perder velocidade, a altura do "x" precisa de pelo menos 0,2 grau do campo de visão (Legge e Bigelow, 2011, https://doi.org/10.1167/11.5.8). Nesta tela, são 26 pontos a 60 cm e 37 a 85 cm; as falas tinham 12. No teste ao lado do Anki, com cartões inventados, de 36 a 52 pontos as falas comuns ocuparam as mesmas linhas, e a partir de 56 passaram a ocupar uma a mais. Ficou 52: 0,40 grau a 60 cm e 0,28 a 85 cm.
 
 ## Modos (o pop-up sempre abre no cuidadoso)
 | Modo | O que escuta | O que pergunta antes |
 |---|---|---|
 | Cuidadoso | só o que parecer pedido | enviar, apagar, pagar, senha, comando no terminal |
-| ⚡ Rápido | qualquer frase de duas palavras ou mais | o mesmo do cuidadoso |
-| 🔓 Permissão total | o mesmo do rápido | nada: envia, apaga, paga e roda comandos sem perguntar |
+| Rápido (raio) | qualquer frase de duas palavras ou mais | o mesmo do cuidadoso |
+| Permissão total (cadeado) | o mesmo do rápido | nada: envia, apaga, paga e roda comandos sem perguntar |
 
-- Permissão total: clique no 🔓 ou diga "permissão total". Outro clique (ou "tira a permissão total") volta ao modo de antes. Enquanto está ligada, o pop-up fica vermelho.
+- Permissão total: clique no cadeado ou diga "permissão total". Outro clique (ou "tira a permissão total") volta ao modo de antes. Enquanto está ligada, o pop-up fica vermelho.
 - O que ela expõe: vale para qualquer voz que o microfone ouvir, inclusive um vídeo, e um texto malicioso em uma página pode enganar a IA. Use com a tela em coisas conhecidas e desligue ao terminar.
 - O que continua nela, por não ser trava: Esc duas vezes, "para", ✕, o limite de 15 minutos por tarefa e a ordem à IA de não obedecer a textos da tela. A janela de administrador do Windows não aceita clique de programa nenhum.
-- **Fast do ChatGPT** é outra chave, no painel ou por voz ("liga o Fast", "desliga o Fast"). Responde antes e gasta mais do plano. Começa desligado em toda abertura e nenhum modo mexe nele (decisão de 28/12/2026; antes o modo rápido ligava sozinho).
+- **Fast do ChatGPT** é outra chave, na engrenagem ou por voz ("liga o Fast", "desliga o Fast"). Responde antes e gasta mais do plano. Começa desligado em toda abertura e nenhum modo mexe nele (decisão de 28/12/2026; antes o modo rápido ligava sozinho).
 
 ## O que é feito sem IA (0,45 s depois do fim da fala, medido em 28/12/2026)
 | Diga | Faz |
@@ -38,7 +54,8 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 | "clica em Entrar" | clica, se houver um só botão com esse nome. Enviar, apagar e pagar passam pela IA, que pergunta (menos na permissão total) |
 | "digita bom dia", "copia isso", "cola aqui", "desfaz isso", "seleciona tudo", "salva o documento", "aperta enter", "tira um print", "aumenta o zoom" | texto e teclas |
 | "aumenta o volume", "tira o som", "pausa a música", "próxima música" | som |
-| "modo rápido", "usa o Claude", "modelo mais forte", "para de ouvir", "esquece tudo" | muda o próprio Freefall |
+| "modo rápido", "usa o Claude", "modelo mais forte", "para de ouvir", "esquece tudo", "modo grande", "modo Anki" | muda o próprio Freefall |
+| "repete o que você disse", "fala em voz alta", "para de falar" | lê a última fala da IA; liga e desliga todas em voz alta |
 
 - O que não se encaixa vai para a IA. "Abre o YouTube e clica no primeiro vídeo": o site abre na hora e a IA faz o resto.
 - As notas do Anki vão pela tecla que o próprio botão anuncia, só para a janela dele, com o Anki na frente.
@@ -46,7 +63,7 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - Comando repetido ("mostrar resposta, mostrar resposta") é feito uma vez só. No Anki, "show answer", "click on good", "again", "hard" e "easy" também valem.
 
 ## Corrigir cartões por voz
-1. Abra o Anki em uma revisão e ligue o ⚡ ou o 🔓.
+1. Abra o Anki em uma revisão e ligue o modo rápido (raio) ou a permissão total (cadeado). O tamanho "ao lado do Anki" foi feito para isto.
 2. Diga "avalia as minhas respostas", ou outra frase com esse sentido ("eu respondo e você corrige", "quando eu responder, dá a nota"). A IA responde "Combinado..." e o pop-up passa a mostrar "Pode responder".
 3. Responda em voz alta, com calma. O cartão vira sozinho e a nota é dada.
 
@@ -63,14 +80,13 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - A IA recebe os últimos 12 pedidos e as regras ditas por voz. Vale como regra a frase que o programa reconhece (`conversa.py`) e também a que a própria IA aceitar respondendo "Combinado".
 - Fica só na memória do programa. Some com "esquece tudo", ao fechar o pop-up ou depois de 30 minutos parado.
 
-## Engrenagem ⚙: assinaturas e modelos
-Uma coluna para cada assinatura. Tudo vale na hora, inclusive com o pop-up pausado.
+## Engrenagem: tudo o que dá para escolher
+Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para todas as assinaturas: tamanho, modo, ouvir as falas, leitura dos cartões, voz e Fast do ChatGPT. Embaixo, uma coluna para cada assinatura:
 - **Nome**: clique para usar agora. A que estava em uso vira a 1ª reserva.
 - **Consumo**: o que o programa oficial da empresa informa (`uso.py`); nenhum modelo é chamado. Os limites são os do uso normal de cada plano.
 - **1ª reserva, 2ª reserva, desligada**: cada clique passa para o seguinte. A reserva assume se a anterior falhar ou chegar no limite, e repete o pedido sozinha, desde que nada tenha sido feito. A desligada nunca assume.
 - **Modelo**: em cima, os mais leves; embaixo, os mais fortes; à direita, as versões anteriores.
 - **Quanto pensa antes de agir**: de "pouco" (padrão) a "máx.". Aparece só o que o modelo aceita. Quem pensa mais demora mais, gasta mais do plano e recebe de 2 a 4 vezes mais tempo antes de o programa passar para a reserva.
-- Embaixo, o que vale para todas: modo, Fast do ChatGPT, leitura e voz.
 
 | Assinatura | Como entra | Modelos em 29/12/2026 (padrão em negrito) | Tempo da nota de um cartão |
 |---|---|---|---|
@@ -107,7 +123,8 @@ Uma coluna para cada assinatura. Tudo vale na hora, inclusive com o pop-up pausa
 - **Modelo melhor** (pesquisa de 28/12/2026): o irmão maior do atual, Cohere Transcribe 2, erra de 15% a 28% menos, conforme a fonte (https://huggingface.co/CohereLabs/cohere-transcribe-2.0, https://whispernotes.app/blog/cohere-transcribe-2-nano-vs-parakeet-whisper, https://github.com/handy-computer/transcribe.cpp). Usa a mesma `transcribe.dll`: arquivo `cohere-transcribe-2.0-Q4_K_M.gguf`, 1,40 GB, Apache 2.0, em https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf. É cerca de 3,6 vezes mais lento e pede uns 1,5 GB de memória, em um notebook que costuma ter de 0,7 a 1,4 GB livres. Não testado aqui. Whisper large-v3-turbo levou 19 s por resposta neste computador, e o Parakeet acertou menos.
 - O idioma vai fixo em português, porque no automático uma palavra solta podia virar japonês. Frases em inglês continuam saindo em inglês.
 
-## Voz da leitura
+## Voz da leitura e das falas
+- São duas chaves, as duas desligadas de fábrica: "Ler os cartões do Anki" lê a pergunta e a resposta; "Ouvir as minhas falas" lê o que a IA diz (nota, o que faltou, resultado de um pedido). Na correção de cartões, a nota espera a fala acabar. Um toque no Ctrl cala.
 - Francisca, Antônio e Thalita, vozes neurais do Microsoft Edge: começam em 0,3 s (cerca de 2 s na primeira frase) e ocupam 170 MB. Precisam de internet.
 - `amostras-de-voz.html` tem também 16 vozes que rodam no próprio computador (Supertonic, Kokoro e Piper). As da Supertonic levam de 1 a 3 s por frase e 660 MB de memória. Nenhuma está no pop-up ainda: a escolha, de ouvido, é da pessoa.
 - Pode responder por cima da leitura: a voz se cala. O programa separa as duas pelo volume, pelo texto que está sendo lido e pelo que foi dito depois que ela acabou (com eco simulado: 0 enganos em 52 leituras, pessoa ouvida em 26 de 26). Se a pessoa já fala quando a leitura ia começar, ela não começa.
@@ -116,7 +133,7 @@ Uma coluna para cada assinatura. Tudo vale na hora, inclusive com o pop-up pausa
 - A voz é transcrita no computador, e a decisão "é um pedido?" também é local (`juizo.py`).
 - Na correção de cartões vão só os textos: a pergunta, a resposta certa, o que foi dito e os combinados.
 - Nos outros pedidos com IA, vão para a empresa da assinatura em uso a tela inteira, os nomes dos botões da janela e a memória da sessão. No modo rápido e na permissão total, conversa perto do microfone também pode ir.
-- Com a leitura ligada, o texto do cartão vai para a Microsoft. Começa desligada.
+- Com a leitura ligada, o texto do cartão vai para a Microsoft; com as falas ligadas (ou no botão "Ouvir"), o texto da fala. As duas começam desligadas.
 - O Antigravity guarda no computador cada conversa com as imagens da tela. Para ver e apagar: `agy conversations list` e `agy conversations clean ID`.
 
 ## Travas (cuidadoso e rápido)
@@ -126,7 +143,7 @@ Uma coluna para cada assinatura. Tudo vale na hora, inclusive com o pop-up pausa
 - A nota por ferramenta do complemento do Anki (`gui_answer_card`) continua desligada: não é necessária.
 
 ## Arquivos
-- `rapido.py` pop-up; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `microfone.py` abre o microfone e separa as falas; `ouvido.py` transforma a fala em texto; `avalia.py` corrige os cartões; `termos.py` e `termos.txt` consertam a grafia dos termos; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo e lista de modelos; `modelos.py` nomes, ordem e quanto cada modelo pensa (`modelos.json` é a última lista).
+- `rapido.py` programa principal; `visual.py` desenho e janelas do pop-up; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `microfone.py` abre o microfone e separa as falas; `ouvido.py` transforma a fala em texto; `avalia.py` corrige os cartões; `termos.py` e `termos.txt` consertam a grafia dos termos; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo e lista de modelos; `modelos.py` nomes, ordem e quanto cada modelo pensa (`modelos.json` é a última lista).
 - `motores.py` ligação com o Freefall; `agentes.py` Claude e Antigravity; `juizo.py` regras locais; `olho.py` leitura do Windows; `confianca.py` só roda programa que ninguém mais pode trocar.
 - `tecla.txt` (opcional) troca a tecla: Ctrl direito, Insert, Pause, Scroll Lock ou Menu. Sem ele, vale qualquer Ctrl, porque o notebook da pessoa só tem o esquerdo. `ultimo.log`: registro da última sessão, com o que foi ouvido e por que foi aceito ou recusado.
 - Todas as versões estão no Git (repositório privado `freefall-voz` no GitHub). Decisões, cuidados e pendências para quem for continuar: `CONTEXTO-DO-PROJETO.md`.
@@ -154,16 +171,19 @@ Uma coluna para cada assinatura. Tudo vale na hora, inclusive com o pop-up pausa
 - Durante uma tarefa, o clique no botão de pausa passava através do pop-up. Agora só o clique da própria IA passa.
 - Com o ChatGPT pensando, a pausa só valia quando ele respondesse. O que era dito logo depois de voltar se perdia, e o pedido cortado podia voltar sozinho.
 - Trocar de assinatura no meio de uma tarefa que falhava devolvia para a que tinha acabado de ser largada.
+- As falas da IA saíam em letra de 12 pontos, menos da metade do que se lê com conforto.
+- Nas janelas novas, ajustar a transparência apagava o "não tomar o foco": clicar no pop-up tiraria o Anki da frente (visto no teste, antes de entrar em uso).
 
 ## Testes
-- `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`) e `teste_microfone.py` (detector de fala real, sem abrir microfone).
-- São 211 testes (134 + 44 + 6 + 27). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
+- `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`), `teste_microfone.py` (detector de fala real, sem abrir microfone) e `teste_visual.py` (janelas de verdade, que nunca aparecem na tela).
+- São 259 testes (152 + 45 + 6 + 28 + 28). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
 - Oito comandos no ruído imitado do Lark A1, pelo pop-up inteiro: 0,45 s da fala à ação, pior caso 0,52 s.
 - Revisão de cartões inteira em tempo real, com a regra dita por voz, leitura simulada e ChatGPT Terra: 3 de 3 na última rodada, com respostas começando antes de a leitura acabar. Com Claude Haiku, sem leitura: 3 de 4. A que falhou foi o modelo de voz, que escreveu hipo onde foi dito hiper.
 - Feito também na tela de verdade, com janelas de teste: clicar, ditar, rolar, minimizar, trazer, fechar, trocar de aba e autorizar com o Ctrl (apertado por programa). E com as três IAs de verdade em uma tela falsa do Anki: regra por voz, comparação e nota.
 - Comandos novos falados por cinco vozes sintéticas: 94% viraram a ação certa sem ruído e 83% com ruído de sala. É um número otimista, porque as frases foram ajustadas com essas mesmas gravações.
 - Com as IAs de verdade, tela e mouse falsos (29/12/2026): os 26 modelos da lista clicaram em um desenho sem nome, com erro de até 7 pixels, e a pausa no meio da tarefa parou de 0,25 a 0,95 s depois nas três assinaturas. O Luna (6 e 5.6) às vezes clica de novo quando a tela quase não muda; a versão anterior também fazia isso.
-- Não testado: a pausa e a engrenagem com a voz da pessoa e no uso real, o nível "extra" em cada modelo, a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
+- Os quatro tamanhos com cliques de verdade, em uma área de trabalho invisível: Pausar, menu de tamanhos e engrenagem funcionaram, e o clique da IA passou através da janela. O painel foi testado ao lado de um Anki separado, com cartões inventados: o Anki abriu lugar, os botões dele continuaram legíveis para o programa e ele voltou exatamente como estava.
+- Não testado: os quatro tamanhos, a pausa e a engrenagem com a voz da pessoa e no uso real, um segundo monitor, a escala do Windows diferente de 100%, o nível "extra" em cada modelo, a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
 
 ## Remover
 Apagar esta pasta, a pasta `.freefall` do usuário (onde estão os modelos de voz) e os atalhos. O BUA Dive não é afetado.
