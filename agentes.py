@@ -18,12 +18,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import uvicorn
-from mcp.server.fastmcp.server import Settings
-from mcp.types import ImageContent, TextContent
-
 from freefall.brain.prompt import system_prompt
-from freefall.mcp import LocalHTTP
 from freefall.providers import chatgpt
 
 SERVIDOR = "computador"
@@ -104,12 +99,43 @@ class Fim:
 
 class Ponte:
     """Servidor local com as duas ferramentas. Só responde em 127.0.0.1, com
-    senha sorteada a cada abertura, e só durante uma tarefa."""
+    senha sorteada a cada abertura, e só durante uma tarefa.
+
+    O que ele importa leva 1 s e ocupa 24 MB: só vem se o Claude ou o Antigravity for
+    usado, e em outra linha de execução, para ninguém esperar por isso."""
 
     def __init__(self):
         self.senha = secrets.token_hex(32)
         self.maos = None  # quem age na tarefa atual; None fora dela
-        os.environ["FREEFALL_MCP_TOKEN"] = self.senha
+        self.pronta, self.falha = threading.Event(), ""
+        tomada = socket.socket()
+        tomada.bind(("127.0.0.1", 0))
+        tomada.listen()  # quem ligar antes de o servidor abrir espera na fila
+        self.endereco = f"http://127.0.0.1:{tomada.getsockname()[1]}/mcp"
+        threading.Thread(target=self._abre, args=(tomada,), daemon=True).start()
+
+    def _abre(self, tomada: socket.socket) -> None:
+        try:
+            servidor = self._servidor()
+        except Exception as erro:
+            tomada.close()
+            self.falha = f"as ferramentas locais não abriram: {erro!r}"
+            print(self.falha)
+            return
+        finally:
+            self.pronta.set()
+        servidor.run(sockets=[tomada])
+
+    def espera(self) -> None:
+        """Até o servidor abrir. Sem as ferramentas a assinatura responderia sem poder agir: aí é erro, e a próxima assume."""
+        if not self.pronta.wait(30) or self.falha:
+            raise RuntimeError(self.falha or "as ferramentas locais não abriram")
+
+    def _servidor(self):
+        import uvicorn
+        from freefall.mcp import LocalHTTP
+        from mcp.server.fastmcp.server import Settings
+
         Settings.model_rebuild()
         m = LocalHTTP(SERVIDOR, host="127.0.0.1", stateless_http=True, log_level="ERROR")
 
@@ -123,15 +149,16 @@ class Ponte:
             """Executa comandos em ordem e devolve o resultado com a tela atualizada."""
             return await self._chama("executar", commands)
 
-        app = m.streamable_http_app()
-        del os.environ["FREEFALL_MCP_TOKEN"]
-        tomada = socket.socket()
-        tomada.bind(("127.0.0.1", 0))
-        self.endereco = f"http://127.0.0.1:{tomada.getsockname()[1]}/mcp"
-        servidor = uvicorn.Server(uvicorn.Config(app, log_level="critical", lifespan="on"))
-        threading.Thread(target=servidor.run, kwargs={"sockets": [tomada]}, daemon=True).start()
+        os.environ["FREEFALL_MCP_TOKEN"] = self.senha  # é daqui que o Freefall a lê
+        try:
+            app = m.streamable_http_app()
+        finally:
+            del os.environ["FREEFALL_MCP_TOKEN"]
+        return uvicorn.Server(uvicorn.Config(app, log_level="critical", lifespan="on"))
 
     async def _chama(self, acao: str, *args) -> list:
+        from mcp.types import ImageContent, TextContent
+
         maos = self.maos
         if maos is None:
             raise ValueError("Nenhuma tarefa em andamento.")
@@ -166,6 +193,7 @@ class Agente:
     async def abre(self) -> None:
         if self.proc is not None and self.proc.returncode is None:
             return
+        await asyncio.to_thread(self.ponte.espera)
         self.pasta.mkdir(parents=True, exist_ok=True)
         argv, extra = self.comando()
         self.proc = await asyncio.create_subprocess_exec(
