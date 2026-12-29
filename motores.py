@@ -18,6 +18,7 @@ import freefall.tasks
 from freefall.act.executor import ExecResult
 from freefall.act.mapping import Mapping
 from freefall.brain.loop import Brain, RunResult
+from freefall.capture import capturer
 from freefall.clock import ActionTiming
 from freefall.commands import ELEMENT_VERBS, LineParser, Rejected, parse_line
 from freefall.config import split_spec
@@ -186,6 +187,16 @@ def linhas(comando: str) -> list[str]:
     if comando.lstrip().startswith(("type", "write")):
         return [comando.replace("\r\n", "\n").replace("\n", "\\n")]
     return comando.splitlines()
+
+
+# ---------------------------------------------------------- fotos da tela
+class Captura(capturer.Capturer):
+    """Só fotografa a partir do momento em que um pedido vai olhar a tela. O Freefall começava
+    junto com o microfone, 4 vezes por segundo: era o que mais ocupava o processador."""
+
+    def start(self):
+        self.ring.fotografa = super().start  # quem chama é Cerebro._run
+        return self
 
 
 # ---------------------------------------------------------- botões da tela
@@ -414,7 +425,9 @@ class Cerebro(Brain):
         if agentes.livre.is_set():
             self.cfg = replace(self.cfg, max_seconds=LIMITE_LIVRE_S)
         r = atalho and await self._pelo_atalho(task)
-        r = r or await (self._ate_mandarem_parar(super()._run(task)) if self.agente is None else self._conduz(task))
+        if not r:
+            self.ring.fotografa()  # até aqui não há foto nenhuma: a primeira já é a tela deste pedido, e não uma de antes
+            r = await (self._ate_mandarem_parar(super()._run(task)) if self.agente is None else self._conduz(task))
         resposta = " ".join(self.said) or r.summary or ""
         # O que a pausa cortou podia ser conversa com outra pessoa: não vai junto com o próximo pedido.
         if r.status != "error" and agentes.IGNORADO not in resposta and self.killswitch.reason != PAUSA:
@@ -469,8 +482,14 @@ class Cerebro(Brain):
 
     async def _conduz(self, task: str) -> RunResult:
         self.task, inicio, r = task, self.clock.now(), RunResult("done")
-        if await self.ring.wait_first(timeout=5.0) is None:
-            return RunResult("error", error="sem imagem da tela")
+        foto = asyncio.create_task(self.ring.wait_first(timeout=5.0))
+        while not foto.done() and not self.killswitch.stopped:
+            await asyncio.wait({foto}, timeout=0.05)
+        if self.killswitch.stopped or foto.result() is None:
+            foto.cancel()
+            await self.esfria()
+            parou = self.killswitch.stopped and (self.killswitch.reason or "stopped")
+            return RunResult("stopped", summary=parou) if parou else RunResult("error", error="sem imagem da tela")
         if self._abrindo is not None:
             await asyncio.wait({self._abrindo}, timeout=30)
         maos = ponte().maos = Maos(self, inicio)
@@ -617,4 +636,5 @@ def instala() -> None:
     lista = freefall.tasks.TaskStore
     freefall.tasks.TaskStore = lambda path=None, **k: lista(**k)
     freefall.brain.Brain = Cerebro
+    capturer.Capturer = Captura
     cli.asyncio = Laco()
