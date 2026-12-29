@@ -119,7 +119,7 @@ class Fluxo(unittest.TestCase):
 
     ao_fazer = feitas = escreve = None
 
-    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente="", pensa=""):
+    def roda(self, pedido, *lotes, sob=None, foco=None, chatgpt=False, mexeu=False, no_meio="", no_fim="", frente="", pensa="", ao_falar=lambda t: None):
         """Devolve (linhas que rodaram, perguntas feitas, falas, saída)."""
         feitas, falas, saida = [], [], io.StringIO()
         self.feitas, self.ao_fazer = feitas, self.ao_fazer or (lambda linha: None)
@@ -153,7 +153,7 @@ class Fluxo(unittest.TestCase):
         motor = ("chatgpt:x" if chatgpt else "claude-code:x") + pensa
         with mock.patch.object(motores, "olho", NS(sob=lambda x, y: sob, foco=lambda: foco, frente=lambda: frente)), \
              mock.patch.object(motores.Cerebro, "_dispatch", dispatch), mock.patch.object(motores.Cerebro, "_run", tarefa), \
-             mock.patch.object(motores, "ao_falar", falas.append), \
+             mock.patch.object(motores, "ao_falar", lambda t: (falas.append(t), ao_falar(t))), \
              mock.patch.object(motores.chatgpt.ChatGPTProvider, "stream", escreve), contextlib.redirect_stdout(saida):  # fmt: skip
             cli.main(["run", "--text", pedido, "--provider", motor, "--decider", "local", "--quiet", "--live", "--yes-live"])
         perguntas = []
@@ -437,7 +437,7 @@ class Fluxo(unittest.TestCase):
         class Voz:
             falando, lidas = False, []
 
-            def diz(self, texto):
+            def diz(self, texto, depois=False):
                 self.lidas.append((texto, time.monotonic()))
                 self.falando = True
                 threading.Timer(0.5, setattr, (self, "falando", False)).start()
@@ -453,6 +453,15 @@ class Fluxo(unittest.TestCase):
             self.assertEqual(texto, "Ceftriaxona + azitromicina")
             self.assertGreater(self.quando[1] - quando, 0.45)
         self.assertIsNone(avalia.corrigindo)
+
+    def test_com_as_falas_em_voz_alta_a_nota_espera_a_frase_acabar(self):
+        """Ouvir o que faltou com o próximo cartão já na tela confundiria."""
+        voz = NS(falando=False)
+        diz = lambda t: setattr(voz, "falando", True) or threading.Timer(0.5, setattr, (voz, "falando", False)).start()  # noqa: E731
+        with mock.patch.object(rapido, "voz", voz):
+            apertou, *_ = self.corrige("Ceftriaxona.", "NOTA: Difícil\nFRASE: Faltou a azitromicina.", ao_falar=diz)
+        self.assertEqual(apertou, ["mostrar", "difícil"])
+        self.assertGreater(self.quando[1] - self.quando[0], 0.45)
 
     def test_o_que_chega_enquanto_o_botao_e_apertado_nao_responde_o_proximo_cartao(self):
         tarde = lambda botao: botao == "bom" and self.cerebro.add_utterance("por sete dias")  # noqa: E731

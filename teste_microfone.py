@@ -104,6 +104,19 @@ class Falas(unittest.TestCase):
         eventos = [e.kind for i in range(0, len(som), 480) for e in antigo.feed(som[i : i + 480].tobytes(), emit_speech=False)]
         self.assertNotEqual(eventos, ["start", "end"])
 
+    def test_o_popup_ve_a_voz_e_nao_o_ruido(self):
+        """O desenho só se mexe quando a pessoa fala, e cresce com a voz."""
+        self.ouve(sala(3))
+        self.assertEqual(microfone.nivel(), 0.0)
+        niveis = []
+        for volume in (-38, -22):
+            microfone.ouvinte.esquece()
+            self.ouve(cena(1, (0.3, fala("nada - eletrocardiograma (fa).wav", volume)[: int(0.5 * RATE)]), meio=-60, batida=-60)[: int(0.75 * RATE)])
+            niveis.append(microfone.nivel())
+        self.assertTrue(0.2 <= niveis[0] < niveis[1] <= 1, niveis)
+        with mock.patch.object(microfone.calado, "is_set", lambda: True):
+            self.assertEqual(microfone.nivel(), 0.0, "pausado")
+
     def test_ruido_amplificado_nao_e_fala(self):
         self.assertEqual(self.ouve(sala(20)), [])
 

@@ -37,6 +37,11 @@ _u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, wintypes.LPDWORD]
 _u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 _u32.GetWindowRect.argtypes = [wintypes.HWND, wintypes.LPRECT]
 _u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+_u32.MonitorFromWindow.argtypes, _u32.MonitorFromWindow.restype = [wintypes.HWND, wintypes.DWORD], wintypes.HMONITOR
+_u32.MonitorFromPoint.argtypes, _u32.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], wintypes.HMONITOR
+_u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, wintypes.LPVOID]
+_u32.GetWindowPlacement.argtypes = _u32.SetWindowPlacement.argtypes = [wintypes.HWND, wintypes.LPVOID]
+_u32.IsZoomed.argtypes, _u32.ShowWindowAsync.argtypes = [wintypes.HWND], [wintypes.HWND, ctypes.c_int]
 _dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD]
 olho = Olho()
 
@@ -154,6 +159,91 @@ def traz(h: int) -> bool:
         for o in ligadas:
             _u32.AttachThreadInput(eu, o, False)
     return _u32.GetForegroundWindow() == h
+
+
+# ------------------------------------------- uma janela ao lado do painel
+class _Lugar(ctypes.Structure):  # WINDOWPLACEMENT
+    _fields_ = [("tamanho", wintypes.UINT), ("sinais", wintypes.UINT), ("mostra", wintypes.UINT), ("minimizada", wintypes.POINT),
+                ("maximizada", wintypes.POINT), ("normal", wintypes.RECT)]  # fmt: skip
+
+
+class _Monitor(ctypes.Structure):  # MONITORINFO
+    _fields_ = [("tamanho", wintypes.DWORD), ("inteiro", wintypes.RECT), ("util", wintypes.RECT), ("sinais", wintypes.DWORD)]
+
+
+def _lados(r: wintypes.RECT) -> tuple[int, int, int, int]:
+    return r.left, r.top, r.right, r.bottom
+
+
+def area_do_ponto(x: int = 0, y: int = 0) -> tuple[int, int, int, int]:
+    """O mesmo que `area_util`, para a tela mais perto do ponto. (0, 0) é sempre a principal."""
+    m = _Monitor(ctypes.sizeof(_Monitor))
+    _u32.GetMonitorInfoW(_u32.MonitorFromPoint(wintypes.POINT(x, y), 2), ctypes.byref(m))
+    return _lados(m.util)
+
+
+def area_util(h: int = 0) -> tuple[int, int, int, int]:
+    """A tela em que a janela está, sem a barra de tarefas: esquerda, topo, direita e base."""
+    m = _Monitor(ctypes.sizeof(_Monitor))
+    if not _u32.GetMonitorInfoW(_u32.MonitorFromWindow(h, 1), ctypes.byref(m)):  # 1: a tela principal, se não estiver em nenhuma
+        _u32.GetMonitorInfoW(_u32.MonitorFromWindow(0, 1), ctypes.byref(m))  # a janela acabou de fechar
+    return _lados(m.util)
+
+
+def _onde(h: int) -> tuple[int, int, int, int]:
+    r = wintypes.RECT()
+    _u32.GetWindowRect(h, ctypes.byref(r))
+    return _lados(r)
+
+
+def _move(h: int, esquerda: int, topo: int, direita: int, base: int) -> None:
+    _u32.SetWindowPos(h, None, esquerda, topo, direita - esquerda, base - topo, 0x4014)  # sem tomar o foco, sem mudar a ordem, sem esperar
+
+
+class Encosto:
+    """Deixa uma janela só na parte da tela que sobra ao lado do painel e, no fim, devolve como estava."""
+
+    ESPERA_S = 0.6
+
+    def __init__(self):
+        self.h, self.antes, self.posta = 0, None, ()
+
+    def encosta(self, h: int, ate: int) -> None:
+        """A janela passa a ir da esquerda da tela até `ate`."""
+        if self.h != h:
+            self.devolve()
+            self.antes = _Lugar(ctypes.sizeof(_Lugar))
+            _u32.GetWindowPlacement(h, ctypes.byref(self.antes))
+            self.h, self.maximizada, self.era = h, bool(_u32.IsZoomed(h)), _onde(h)
+        if _u32.IsIconic(h) or _u32.IsZoomed(h):
+            _u32.ShowWindowAsync(h, 9 if _u32.IsIconic(h) else 4)  # 4: volta ao tamanho normal sem tomar o foco
+            self._espera(lambda: not (_u32.IsIconic(h) or _u32.IsZoomed(h)))
+        # O Windows conta na janela uma borda invisível de 7 pontos: sem ela, sobrariam frestas.
+        visivel, (e, t, d, b) = wintypes.RECT(), _onde(h)
+        _dwm.DwmGetWindowAttribute(h, 9, ctypes.byref(visivel), ctypes.sizeof(visivel))
+        ve, vt, vd, vb = _lados(visivel) if visivel.right else (e, t, d, b)
+        esquerda, topo, _, base = area_util(h)
+        self.posta = (esquerda - (ve - e), topo - (vt - t), ate + d - vd, base + b - vb)
+        _move(h, *self.posta)
+        self._espera(lambda: _onde(h) == self.posta)
+        self.posta = _onde(h)  # a janela pode ter um tamanho mínimo
+
+    def devolve(self) -> None:
+        """Se a pessoa já mexeu na janela, fica como ela deixou."""
+        h, self.h = self.h, 0
+        if not h or _onde(h) != self.posta or _u32.IsIconic(h):
+            return
+        if not self.maximizada:
+            return _move(h, *self.era)
+        em_uso = _u32.GetForegroundWindow()
+        _u32.SetWindowPlacement(h, ctypes.byref(self.antes))
+        if em_uso and em_uso != h and _u32.GetForegroundWindow() == h:
+            traz(em_uso)  # maximizar traz para a frente
+
+    def _espera(self, pronto) -> None:
+        fim = time.monotonic() + self.ESPERA_S
+        while not pronto() and time.monotonic() < fim:
+            time.sleep(0.01)
 
 
 # O Edge escreve também quantas abas há e o nome do perfil.

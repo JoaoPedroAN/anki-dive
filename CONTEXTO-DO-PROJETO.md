@@ -4,7 +4,7 @@
 
 ## Estado
 - Instalado e em uso todos os dias, em um notebook com Windows 11, 8 GB de memória (costuma ter perto de 1 GB livre) e tela de 1920 x 1080.
-- 211 testes automáticos passando (134 + 44 + 27 + 6).
+- 259 testes automáticos passando (152 + 45 + 28 + 6 + 28).
 - Repositório privado no GitHub: `freefall-voz`. As cinco primeiras versões do histórico foram reconstruídas de cópias zip, porque o Git só entrou em 29/12/2026.
 
 ## Linha do tempo
@@ -16,6 +16,7 @@
 | 28/12 | detector de fala para o microfone sem fio | o ruído amplificado prendia a gravação por até 20 s |
 | 28/12 | espera das pausas, corretor de termos médicos, nota do cartão em uma ida à IA | respostas longas eram cortadas e a nota demorava |
 | 29/12 | Pausar a qualquer momento e engrenagem com 26 modelos | o programa ouvia conversas com outras pessoas e já agia |
+| 29/12 | quatro tamanhos (círculo, regular, grande e ao lado do Anki), falas em letra grande e em voz alta, desenho novo | queria o pop-up mais enxuto, e ler as falas com clareza durante a revisão |
 
 ## Decisões da pessoa (não mudar sem perguntar)
 - Usar as assinaturas (ChatGPT, Claude, Antigravity), não API paga.
@@ -25,18 +26,23 @@
 - A pausa vale em qualquer estado, e o que ela cortou não volta sozinho nem vai para a IA depois.
 - Voz de leitura natural (as do Edge); as antigas do Windows, não. A leitura começa desligada.
 - Fala ignorada precisa dizer no pop-up o que faltou.
+- Nenhuma forma do pop-up pode ficar sem o Pausar, e nenhum estado novo pode deixá-lo sem efeito.
+- As falas em voz alta são uma opção, desligada de fábrica.
 
 ## Decisões técnicas
 - O código do Freefall em `.venv` nunca é editado: as trocas são feitas na memória (`instala()` em `rapido.py`, `motores.py` e `microfone.py`). Se ele for atualizado, rodar todos os testes.
 - Claude e Antigravity conduzem a tarefa pelo programa oficial, com duas ferramentas locais. Nenhum login ou token é lido ou copiado.
 - Pedido simples não passa por IA (`atalhos.py`, `comandos.py`). Na dúvida, vai para a IA.
-- A janela do pop-up nunca toma o foco, não aparece nas capturas de tela e só deixa o clique passar nos 0,3 s em volta de cada clique da IA.
+- As janelas do pop-up nunca tomam o foco, não aparecem nas capturas de tela e só deixam o clique passar nos 0,3 s em volta de cada clique da IA. Todas entram em `visual.alcas`; janela nova que não entrar fica no caminho da IA.
+- `visual.py` não conhece o programa: recebe uma `Cena` (o que mostrar) e chama as ações que lhe deram. Quem monta a cena é `Popup.cena`, em `rapido.py`.
+- O desenho saiu de três propostas feitas por agentes com a pasta de pesquisa de design da pessoa. Nada de marca, imagem ou texto dessas referências entrou aqui.
+- O painel do Anki tem 720 pontos porque o Anki com 1200 não muda o desenho do cartão. A letra foi escolhida por medida: ver "Tamanhos" no LEIA-ME.
 - Claude em modo de tarefa usa pixels da captura de 1280; Gemini, uma grade de 0 a 1000.
 
 ## Como mexer sem atrapalhar
 - O pop-up pode estar aberto e em uso. Não encerrar: trabalhar em outra cópia (`git worktree`), testar e só então trazer para esta pasta. A versão nova vale quando a pessoa fecha e abre.
 - Nunca sobrescrever `motor.txt`, `ajustes.json` nem `chave.dat`: são as escolhas dela.
-- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py` e `teste_voz.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos (uns 20 s).
+- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py` e `teste_visual.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos (uns 20 s).
 - Teste nenhum pode ligar o microfone, clicar, digitar, abrir janela ou mexer no Anki de verdade. As travas estão no começo de cada arquivo de teste.
 - Ensaio com IA de verdade: tela e mouse falsos, frases e cartões inventados, `agentes.PASTA` em outra pasta (senão troca os arquivos do pop-up aberto) e uma assinatura por vez, porque em paralelo os tempos saem errados.
 - `ultimo.log` e `runs/` têm o que a pessoa falou: não copiar para o código, testes ou documentos.
@@ -47,6 +53,8 @@
 - Um teste abriu o Chrome de verdade, e dois ensaios ligaram o microfone por alguns segundos. Daí as travas.
 - Medir três assinaturas ao mesmo tempo deu tempos sem valor.
 - Versões mais novas de um modelo nem sempre são mais rápidas: medir antes de trocar o padrão.
+- O Tk refaz o estilo da janela quando a transparência muda, e apaga o "não tomar o foco". A ordem em `Janela.__init__` importa.
+- Um Anki separado para ensaio só mostra o cartão se a revisão for pedida alguns segundos depois de ele abrir, e o perfil precisa ter cartões ainda não respondidos.
 
 ## Já oferecido, sem interesse (não oferecer de novo)
 - Baixar o modelo de voz maior (Cohere Transcribe 2, 1,4 GB). Está pesquisado em `LEIA-ME.md`.
@@ -54,8 +62,7 @@
 - Ignorar voz distante nos modos rápido e total.
 
 ## Em andamento
-- Três tamanhos do pop-up (círculo, regular e grande) e um modo para ficar ao lado do Anki, com as falas em letra grande e a opção de ouvi-las.
-- Depois disso, uma rodada de otimização de velocidade.
+Otimização com a skill `otimizacao-cientifica` (pedido de 29/12/2026), em um branch próprio: medir antes, um ganho por commit, provar com pelo menos 3 medidas e rodar todos os testes a cada passo. Pista já vista: abrir importa 879 módulos em 2,7 s, e 1 s disso é `mcp.server`, puxado por `agentes.py`.
 
 ## Instalar em outro computador
 1. Python 3.13 e `uv`. Nesta pasta: `uv venv --python 3.13` e `uv pip install -r dependencias.txt`.

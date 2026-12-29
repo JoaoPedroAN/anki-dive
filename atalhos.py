@@ -91,6 +91,19 @@ _TROCA = r"(?:us\w+|troc\w+|mud\w+|passa\w*|coloc\w+)"
 _EMPRESA = re.compile(_TROCA + _LIGA + r" (claude|cloud|chat ?gpt|gpt|antigravity|anti gravity|gemini)")
 _MODELO = re.compile(rf"(?:{_TROCA}{_LIGA} )?modelo (?:mais )?(rapido|leve|barato|simples|medio|forte|avancado|inteligente)")
 _LEITURA = re.compile(r"(lig\w+|ativ\w+|desl\w+|desativ\w+|tir\w+|par\w+)" + _LIGA + r" leitura")
+# As falas da IA em voz alta. "Fala mais alto" é outra coisa: o volume.
+_REPETE_FALA = re.compile(
+    r"(?:rep[ei]t\w+|fal[ae]|diz|diga|le|leia) (?:de novo )?(?:o que (?:voce|vc|tu) (?:disse|falou|escreveu)|a? ?(?:sua|tua|ultima|sua ultima) (?:fala|resposta|frase))"
+    r"(?: de novo| em voz alta)*|(?:o )?que (?:foi que )?(?:voce|vc|tu) (?:disse|falou)"
+)
+_FALAS = re.compile(
+    rf"(?:quero|queria|pode|vou) (?:te )?ouvir{_LIGA} suas (?:falas|respostas)|(?:fala|fale|falar|responde|responda|responder) em voz alta"
+    rf"|(lig\w+|ativ\w+|desl\w+|desativ\w+|tir\w+){_LIGA} (?:sua (?:voz|fala)|suas (?:falas|respostas)|voz alta)|(par[ae]r?)(?: de)? falar(?: em voz alta)?|(fi(?:ca|que)) (?:quiet[oa]|mud[oa]|em silencio)"
+)
+_TAMANHO = re.compile(
+    rf"(?:{_ACENDE}{_LIGA} )?(?:(?:modo|tamanho|formato) (?:(circulo|bolinha|redondo|pequeno|mini|minimo|enxuto)|(grande)|(regular|medio|padrao)|(?:do )?(anki))|tamanho (normal))"
+    r"|(vira(?: uma?)? (?:circulo|bolinha|bola))|((?:fica|fique|encosta) (?:do|ao|no) lado(?: do anki)?)"
+)
 _SAIR = ("desl", "desativ", "sai", "tir", "par")
 _EMPRESAS = {"claude": "claude-code", "cloud": "claude-code", "antigravity": "antigravity", "gemini": "antigravity"}
 _NIVEIS = {"rapido": 0, "leve": 0, "barato": 0, "simples": 0, "medio": 1, "forte": 2, "avancado": 2, "inteligente": 2}
@@ -114,6 +127,14 @@ def _freefall(t: str):
         return "modelo", _NIVEIS[m[1]]
     if m := _LEITURA.fullmatch(t):
         return "leitura", not m[1].startswith(_SAIR)
+    if m := _TAMANHO.fullmatch(t):
+        if (m[1] or "").startswith(_SAIR):
+            return "tamanho", "anterior"
+        return "tamanho", "círculo" if m[2] or m[7] else "grande" if m[3] else "anki" if m[5] or m[8] else "regular"
+    if _REPETE_FALA.fullmatch(t):
+        return "repetir a fala", ""
+    if m := _FALAS.fullmatch(t):
+        return "falas", not (m[2] or m[3] or (m[1] or "").startswith(_SAIR))
     return None
 
 

@@ -23,15 +23,15 @@ PERFIL = Path.home() / ".freefall" / "edge-voz"
 _PAGINA = """<!doctype html><meta charset="utf-8"><title>voz</title><script>
 const avisa = o => fetch('aviso', {method: 'POST', body: JSON.stringify(o)});
 let vez = 0;
-function fala({id, partes, voz, ritmo, volume}) {
+function fala({id, partes, voz, ritmo, volume, depois}) {
   vez = id;
-  speechSynthesis.cancel();
+  if (!depois) speechSynthesis.cancel();
   const v = speechSynthesis.getVoices().find(x => x.lang === 'pt-BR' && x.name.includes(voz));
   if (!v) return avisa({id, erro: 'sem voz'});
   partes.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p);
     u.voice = v; u.lang = 'pt-BR'; u.rate = ritmo; u.volume = volume;
-    if (!i) u.onstart = () => vez === id && avisa({id, comecou: 1});
+    if (!i) u.onstart = () => avisa({id: vez, comecou: 1});
     if (i === partes.length - 1) u.onend = () => vez === id && avisa({id, acabou: 1});
     u.onerror = e => vez === id && avisa({id, erro: e.error});
     speechSynthesis.speak(u);
@@ -71,7 +71,8 @@ def pronuncia(texto: str) -> str:
 
 
 def partes(texto: str, limite: int = 220) -> list[str]:
-    """Frases curtas: a fala começa antes e nenhuma é cortada no meio."""
+    """Trechos de até `limite` letras, sem cortar palavra. As frases curtas vão juntas:
+    cada trecho é um pedido à Microsoft, com quase 1,5 s de silêncio no meio."""
     feitas = []
     for frase in re.split(r"(?<=[.!?;:])\s+|\n+", texto):
         while len(frase) > limite:
@@ -80,7 +81,13 @@ def partes(texto: str, limite: int = 220) -> list[str]:
             frase = frase[corte + 1 :]
         if re.search(r"\w", frase):
             feitas.append(frase.strip())
-    return feitas
+    juntas = feitas[:1]
+    for frase in feitas[1:]:
+        if len(juntas[-1]) + len(frase) + 2 > limite:
+            juntas.append(frase)
+        else:
+            juntas[-1] += (" " if juntas[-1][-1] in ".!?;:," else ". ") + frase
+    return juntas
 
 
 # ------------------------------------------------------------------------ voz
@@ -100,6 +107,7 @@ class Voz:
         self.id, self.pedida, self.fim = 0, 0.0, 0.0  # fim: quando parou de falar
         self.falando, self.volume = False, 1.0
         self.texto = ""  # o que está lendo, ou leu por último
+        self.ordem = None  # o último pedido, enquanto ainda vale tentar de novo
         self.ja_falam = lambda: False  # a pessoa já está falando? então não falo por cima
 
     # -------------------------------------------------------- página e Edge
@@ -190,12 +198,17 @@ class Voz:
         return self.edge is not None and not self.falando and time.monotonic() - self.fim > segundos
 
     # ---------------------------------------------------------------- fala
-    def diz(self, texto: str) -> bool:
+    def diz(self, texto: str, depois: bool = False) -> bool:
+        """`depois`: espera acabar o que já está sendo dito, em vez de cortar."""
         frases = partes(pronuncia(texto))
         if not frases or not self.abre():
             return False
-        self.id, self.falando, self.pedida, self.texto = self.id + 1, True, time.monotonic(), texto
-        self.ordens.put({"id": self.id, "partes": frases, "voz": self.nome, "ritmo": RITMO, "volume": self.volume})
+        depois = depois and self.falando
+        if not depois or self.pedida:  # se já sai som, esta só espera a vez: não está atrasada
+            self.pedida = time.monotonic()
+        self.id, self.falando, self.texto = self.id + 1, True, f"{self.texto} {texto}" if depois else texto
+        self.ordem = {"id": self.id, "partes": frases, "voz": self.nome, "ritmo": RITMO, "volume": self.volume, "depois": depois}
+        self.ordens.put(self.ordem)
         threading.Timer(12, self._demorou, (self.id,)).start()
         return True
 
@@ -215,14 +228,19 @@ class Voz:
         if aviso.get("id") != self.id:
             return
         if "comecou" in aviso:
-            print(f"voz: começou em {time.monotonic() - self.pedida:.2f} s")
-            self.pedida = 0.0
+            if self.pedida:
+                print(f"voz: começou em {time.monotonic() - self.pedida:.2f} s")
+                self.pedida = 0.0
             if self.ja_falam():
                 self.para()
         elif "acabou" in aviso:
             self._parou()
         elif self.falando:
             print(f"voz: {aviso.get('erro')}")
+            if self.ordem and aviso.get("erro") == "synthesis-failed":
+                self.ordens.put(self.ordem)  # com o Edge recém-aberto a primeira às vezes falha
+                self.ordem = None
+                return
             self.para()
             self.ao_avisar("A voz não respondeu. Ela precisa de internet.")
 

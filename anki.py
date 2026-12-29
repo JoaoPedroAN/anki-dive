@@ -65,6 +65,13 @@ def na_frente() -> bool:
     return bool(h) and _e_anki(h)
 
 
+def em_uso() -> bool:
+    """O Anki é o programa na frente? Vale também para as janelas dele de adicionar e procurar."""
+    pid = wintypes.DWORD()
+    _u32.GetWindowThreadProcessId(_u32.GetForegroundWindow(), ctypes.byref(pid))
+    return programa(pid.value) == "anki.exe"
+
+
 def qual(nome: str) -> str:
     """ "Mostrar resposta 604 + 0 + 43" -> mostrar; "De novo <1min(s)" -> errei."""
     palavras = re.sub(r"[^\w\s]", " ", nome.lower())
