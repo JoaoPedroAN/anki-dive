@@ -1287,17 +1287,11 @@ class Popup:
         self.raiz.after(1500, lambda: (sys.stdout.flush(), os._exit(0)))
 
 
-def main() -> int:
+def main() -> None:
+    """Quem chama é abrir.pyw, que já mandou tudo o que for escrito para o ultimo.log."""
     global real
     real = "--real" in sys.argv
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    trava = k32.CreateMutexW(None, False, "FreefallVozPopup")
-    if ctypes.get_last_error() == 183:
-        ctypes.windll.user32.MessageBoxW(None, "O Freefall já está aberto. Feche o pop-up antes de abrir outro.", "Freefall", 0x40)
-        return 1
-    registro = Registro(open(AQUI / "ultimo.log", "w", encoding="utf-8", errors="replace"))
-    sys.stdout = sys.stderr = registro
-    os.chdir(AQUI)
+    sys.stdout = sys.stderr = registro = Registro(sys.stdout)
     if "--pausado" in sys.argv:
         pausado.set()
     instala()
@@ -1312,8 +1306,3 @@ def main() -> int:
     threading.Thread(target=acompanha, daemon=True).start()
     threading.Thread(target=popup.cuida_do_anki, daemon=True).start()
     popup.raiz.mainloop()
-    return 0 if trava else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
