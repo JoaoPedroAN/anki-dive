@@ -595,6 +595,21 @@ class Cerebro(Brain):
 
 
 # ---------------------------------------------------------------- instalação
+_vigia_original = cli.watch_user_input
+
+
+def vigia(cerebro, executor, laco):
+    """O que o vigia do Freefall chama a cada movimento do mouse, até mil vezes por segundo.
+    Enquanto só ouve, mexer não interrompe nada: o aviso para aqui, sem acordar o laço."""
+    avisa = _vigia_original(cerebro, executor, laco)
+
+    def mexeu(tipo, tecla=None, quando=None):
+        if "interrupt" not in vars(cerebro):  # só ouvindo, rapido.voz_continua põe ali uma função vazia
+            avisa(tipo, tecla, quando)
+
+    return mexeu
+
+
 class Laco:
     """Um só laço assíncrono para todos os pedidos, no lugar de um por pedido:
     assim o programa do ChatGPT continua aberto entre um e outro."""
@@ -648,5 +663,5 @@ def instala() -> None:
     lista = freefall.tasks.TaskStore
     freefall.tasks.TaskStore = lambda path=None, **k: lista(**k)
     freefall.brain.Brain = Cerebro
-    capturer.Capturer = Captura
+    capturer.Capturer, cli.watch_user_input = Captura, vigia
     cli.asyncio = Laco()
