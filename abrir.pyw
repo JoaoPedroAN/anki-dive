@@ -31,6 +31,19 @@ def chave_do_gemini() -> None:
         print(f"a chave do Gemini não abriu: {type(erro).__name__}")  # só o tipo: o resto do erro pode trazer um pedaço dela
 
 
+def numpy_em_uma_linha() -> None:
+    """A biblioteca de contas que vem com o numpy (OpenBLAS) reserva 240 MB para trabalhar em 8 linhas de
+    execução, e nada aqui faz conta desse tamanho. O aviso sai do ambiente logo depois de lido: o Word, o
+    Anki e o Codex abertos pelo programa herdariam."""
+    nome = "OPENBLAS_NUM_THREADS"
+    antes = os.environ.get(nome)
+    os.environ[nome] = "1"
+    try:
+        import numpy  # noqa: F401
+    finally:
+        os.environ.pop(nome) if antes is None else os.environ.update({nome: antes})
+
+
 def main() -> int:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     trava = k32.CreateMutexW(None, False, "FreefallVozPopup")
@@ -40,6 +53,7 @@ def main() -> int:
     os.chdir(AQUI)
     sys.stdout = sys.stderr = open("ultimo.log", "w", encoding="utf-8", errors="replace")
     chave_do_gemini()
+    numpy_em_uma_linha()
     import rapido
 
     rapido.main()
