@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import unittest
 import urllib.error
@@ -190,6 +191,28 @@ class Entrada(EmPastaVazia):
         with self.assertRaises(AssertionError):
             em_outro_python(sem_a_trava + "runpy.run_path('abrir.pyw', run_name='__main__')", self.pasta)
         self.assertIn("No module named 'rapido'", (self.pasta / "ultimo.log").read_text("utf-8"))
+
+    def test_o_numpy_nao_reserva_memoria_a_toa_e_ninguem_herda_o_aviso(self):
+        """Eram 247 dos 374 MB do programa."""
+        codigo = """
+            import ctypes, os, subprocess, sys
+            sys.path.append({aqui!r})
+            import abrir
+            class Memoria(ctypes.Structure):
+                _fields_ = [("cb", ctypes.c_ulong), ("faltas", ctypes.c_ulong), *((n, ctypes.c_size_t) for n in ("pico", "uso", "a", "b", "c", "d", "privada", "pico_privada"))]
+            def privada():
+                m = Memoria(ctypes.sizeof(Memoria))
+                ctypes.WinDLL("psapi").GetProcessMemoryInfo(ctypes.c_void_p(-1), ctypes.byref(m), m.cb)
+                return m.privada / 1e6
+            antes = privada()
+            {mexe}
+            assert "numpy" not in sys.modules
+            abrir.numpy_em_uma_linha()
+            print(sys.modules["numpy"].ones(3).sum() == 3 and privada() - antes < 60)
+            print(subprocess.run("cmd /c echo %OPENBLAS_NUM_THREADS%", capture_output=True, text=True, creationflags=0x08000000).stdout.strip())
+        """
+        for mexe, herda in (("pass", "%OPENBLAS_NUM_THREADS%"), ("os.environ['OPENBLAS_NUM_THREADS'] = '6'", "6")):
+            self.assertEqual(em_outro_python(textwrap.dedent(codigo.format(aqui=str(AQUI), mexe=mexe)), self.pasta), ["True", herda])
 
     def test_falar_ps1_abre_a_mesma_entrada(self):
         fala = (AQUI / "falar.ps1").read_text("utf-8-sig")
