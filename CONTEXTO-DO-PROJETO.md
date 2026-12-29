@@ -54,8 +54,24 @@
 - Ignorar voz distante nos modos rápido e total.
 
 ## Em andamento
-- Três tamanhos do pop-up (círculo, regular e grande) e um modo para ficar ao lado do Anki, com as falas em letra grande e a opção de ouvi-las.
-- Depois disso, uma rodada de otimização de velocidade.
+Pedido de 29/12/2026: três tamanhos do pop-up (círculo, regular e grande), um modo ao lado do Anki com as falas em letra grande e a opção de ouvi-las, desenho melhor e, por último, a skill `otimizacao-cientifica` com agentes. Está no branch `tamanhos`. O `main` é a versão em uso: **não juntar antes de as janelas novas existirem**, porque os comandos de tamanho ainda não mudam nada na tela.
+
+Pronto no branch, com teste (`teste_rapido` 151, `teste_motores` 45, `teste_microfone` 28; `teste_voz` não foi rodado nele):
+- Falas em voz alta: `liga_falas`, `fala_da_ia` e a fila em `leitor.Voz.diz(depois=True)`. Desligadas por padrão. A nota espera a fala acabar, e a própria voz do computador não aciona comando.
+- Comandos de voz de tamanho e de falas (`atalhos.py`), escolha guardada (`muda_tamanho`), quando o painel aparece (`Forma`), histórico das falas sem repetição (`Diario`) e força da voz para o desenho (`microfone.nivel`).
+- `janelas.Encosto`: o Anki ocupa a tela até o painel e depois volta como estava. Testado em um Anki separado, com cartões inventados.
+- `visual.py`: cores, sinal de cada estado, barrinhas da nota, botões, janelas sem foco e fora das capturas, texto que escolhe a maior letra em que cabe. O sinal foi conferido em imagem; o resto ainda não foi usado por ninguém.
+
+Falta, nesta ordem:
+1. Em `visual.py`, as formas `Circulo` (com balão), `Barra` (regular e grande) e o painel do Anki, mais a gaveta de botões e o menu de tamanhos. Em `rapido.py`, `Popup` passa a montar uma `Cena` e a engrenagem vira janela própria, com as linhas "Tamanho" e "Ouvir as falas".
+2. Ensaio com o Anki separado para escolher a letra, os quatro testes, LEIA-ME e só então juntar ao `main`.
+3. Otimização: medir antes, um ganho por commit, provar com pelo menos 3 medidas. Pista já vista: abrir importa 879 módulos em 2,7 s, e 1 s disso é `mcp.server`, puxado por `agentes.py`.
+
+Desenho escolhido entre três propostas:
+- Círculo de 56 pontos: um clique pausa, o mouse em cima mostra os outros botões, e um balão aparece ao lado quando há algo para ler. Anel verde ouvindo, disco cheio com voz entrando, giro azul fazendo, losango amarelo na pergunta (a barra ou o balão inteiro fica amarelo), placa vermelha no problema, microfone cortado na pausa.
+- Regular 700 x 64, fala em 28 pontos. Grande 1050 x 100, fala em 46. Com fala na tela, os botões secundários dão lugar a ela; Pausar nunca muda de lugar, e a barra cresce para cima. A letra só encolhe quando o texto não cabe.
+- Painel de 720 pontos: em cima, estado e Pausar; no meio, a fala com a nota em cor e barrinhas, e o que foi ouvido; embaixo, as falas anteriores, "Ouvir" e "Ouvir sempre". O Anki fica com 1200, e o cartão dele não muda.
+- Medida da letra: ler sem perder velocidade pede altura de "x" de pelo menos 0,2 grau (Legge e Bigelow, 2011, https://doi.org/10.1167/11.5.8). Nesta tela (6,2 pontos por milímetro) são 26 pontos a 60 cm e 37 a 85 cm. As falas de hoje têm 12.
 
 ## Instalar em outro computador
 1. Python 3.13 e `uv`. Nesta pasta: `uv venv --python 3.13` e `uv pip install -r dependencias.txt`.

@@ -26,7 +26,7 @@ from conversa import conversa, e_combinado, pede_correcao
 ESPERA_S = 12  # sem nota nesse tempo, a próxima assinatura assume; quem pensa mais tem mais
 SEGURA_S = 0.6  # depois de 1 s de silêncio a IA já avalia, mas o cartão espera mais isto para virar: a pessoa pode lembrar do resto
 VER_S, VER_ERRO_S = 1.0, 2.0  # quanto a resposta fica na tela antes da nota: certa; errada ou incompleta
-LENDO_S = 40  # a nota de quem errou espera a leitura da resposta certa, até este limite
+LENDO_S = 40  # a nota de quem errou espera o que está sendo dito em voz alta acabar, até este limite
 PERTO_DB = -30  # com um microfone de lapela, a voz da pessoa chega de -24 a -15; a do alto-falante, bem abaixo
 FALANDO_S = 8  # a nota espera quem ainda está falando, até este limite
 NOTAS = {"de novo": "errei", "difícil": "difícil", "bom": "bom", "fácil": "fácil"}
@@ -178,18 +178,18 @@ def _parou(cerebro) -> RunResult:
     return RunResult("stopped", summary=cerebro.killswitch.reason or "stopped")
 
 
-async def corrige(cerebro, dito: str, tela, ao_dar_nota=lambda: None, voz=None) -> RunResult | None:
+async def corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> RunResult | None:
     """Vira o cartão, pede a nota e aperta. None se o pedido precisa do caminho
-    normal. `ao_dar_nota`: chamada logo depois de o botão ser apertado. `voz`: a que
-    lê os cartões, se a leitura estiver ligada."""
+    normal. `ao_dar_nota`: chamada logo depois de o botão ser apertado. `ler`: quem
+    errou ouve também a resposta certa."""
     global corrigindo
     try:
-        return await _corrige(cerebro, dito, tela, ao_dar_nota, voz)
+        return await _corrige(cerebro, dito, tela, ao_dar_nota, voz, ler)
     finally:
         corrigindo = None
 
 
-async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz) -> RunResult | None:
+async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> RunResult | None:
     global _virado, corrigindo
     regras = combinado()
     if not conversa.combinados() or cerebro.cfg.dry_run or not e_resposta(dito) or not anki.na_frente():
@@ -230,12 +230,13 @@ async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz) -> RunResult | No
         if falta or nota in ("", "tela"):
             return None
         # A pessoa vê a resposta antes de o cartão ir embora, com o que faltou; o que ela ainda disser entra na conta.
-        soube, lendo, ver = time.monotonic(), False, virou + (VER_S if nota in ("bom", "fácil") else VER_ERRO_S)
+        soube, ver = time.monotonic(), virou + (VER_S if nota in ("bom", "fácil") else VER_ERRO_S)
         if nota in ("errei", "difícil") and not microfone.falando() and len(cerebro.transcript) == cerebro.contadas:
             motores.ao_falar(f"{anki.BOTOES[nota][0].capitalize()}. {frase}")
-            lendo = voz is not None and voz.diz(certa)
+            if ler:
+                voz.diz(certa, depois=True)
         while not cerebro.killswitch.stopped and len(cerebro.transcript) == cerebro.contadas and (
-            time.monotonic() < ver or microfone.falando() and time.monotonic() < inicio + FALANDO_S or lendo and voz.falando and time.monotonic() < soube + LENDO_S
+            time.monotonic() < ver or microfone.falando() and time.monotonic() < inicio + FALANDO_S or voz.falando and time.monotonic() < soube + LENDO_S
         ):
             await asyncio.sleep(0.03)
         if cerebro.killswitch.stopped:

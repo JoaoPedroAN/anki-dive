@@ -8,6 +8,7 @@ pelas assinaturas da pessoa (motores.py). Não altera o código original do
 Freefall: só troca partes dele na memória.
 """
 import asyncio
+import collections
 import ctypes
 import json
 import os
@@ -20,7 +21,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 import winsound
 from ctypes import wintypes
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import freefall.cli as cli
@@ -96,6 +97,7 @@ async def confirma(cmd, verdict) -> bool:
     avisos.put(("pergunta", cerebro.pergunta or em_portugues(safety.gate.describe_command(cmd))))
     try:
         await asyncio.to_thread(winsound.Beep, 600, 250)
+        diz(f"Posso {cerebro.pergunta}? Toque no {nome_tecla()} para autorizar." if cerebro.pergunta else "")
         if autorizado.is_set():  # tocou antes de dar tempo de ler a pergunta: queria pausar
             pausa(True)
         fim = time.monotonic() + ESPERA_AUTORIZACAO_S
@@ -108,6 +110,7 @@ async def confirma(cmd, verdict) -> bool:
         return False
     finally:
         perguntando.clear()
+        voz.para()  # já respondeu: não precisa ouvir a pergunta até o fim
         avisos.put(("fazendo", pedido_atual()))
 
 
@@ -203,6 +206,7 @@ def vigia_tecla(vks: tuple) -> None:
 tela_anki = anki.Anki()
 voz = leitor.Voz(lambda texto: avisos.put(("fala", texto)))
 lendo = threading.Event()  # ler cada cartão que aparecer
+em_voz_alta = threading.Event()  # dizer em voz alta o que a IA responde
 mexeu = threading.Event()  # o cartão deve ter mudado: olhar já
 # Agem na janela em uso: no meio de uma tarefa, quem decide a hora é a IA.
 DO_COMPUTADOR = {"abrir", "tecla", "rolar", "site", "pasta", "janela", "ir", "clicar", "digitar"}
@@ -235,8 +239,8 @@ def ouvida(texto: str) -> tuple[tuple | None, str]:
         acao = atalhos.emendado(texto, lado)
     desde = microfone.desde() or agora - ouvido.duracao - 1
     eco = voz.cobre(desde) and microfone.limpa() < 0.4 and not avalia.por_cima(resto, voz.texto)
-    if acao and acao[0] in DO_COMPUTADOR and (fazendo or eco):
-        acao = None
+    if acao and (acao[0] in DO_COMPUTADOR and (fazendo or eco) or eco and atalhos.limpa(texto) in atalhos.limpa(voz.texto)):
+        acao = None  # "Difícil" dito pelo próprio computador não aperta o botão
     if eco or avalia.PRONTO.fullmatch(texto):
         return acao, "nada"  # pode ser o próprio computador lendo
     if chamado and not re.search(r"\w", resto):
@@ -347,6 +351,10 @@ def faz(acao: str, alvo) -> bool:
         usa_modelo(alvo)
     elif acao == "leitura":
         liga_leitura(alvo)
+    elif acao == "falas":
+        liga_falas(alvo)
+    elif acao == "tamanho":
+        muda_tamanho(alvo)
     elif acao == "ler":
         le(alvo)
     elif not real:
@@ -415,7 +423,35 @@ def no_anki(o_que: str) -> None:
     avisos.put(("fala", texto))
 
 
-# ---------------------------------------------------------- leitura em voz alta
+# ------------------------------------------------- a IA e os cartões em voz alta
+_ENSINA = re.compile(r'[^.!?]*\bdiga "[^"]*"[^.!?]*[.!?]?')  # dito em voz alta, o microfone ouviria o comando
+_dita = None  # (pedido, fala) por último: a nota é mostrada duas vezes, antes e depois de o botão ser apertado
+
+
+def fala_da_ia(texto: str) -> None:
+    """Mostra o que a IA respondeu e, se a pessoa quiser, diz em voz alta."""
+    global _dita
+    avisos.put(("fala", texto))
+    dizer = "Bom." if texto.startswith("Bom. Igual") else _ENSINA.sub("", texto).strip()
+    repetida = _dita and _dita[0] is cerebro and _dita[1] == dizer
+    if not repetida and diz(dizer):
+        _dita = cerebro, dizer
+
+
+def diz(texto: str) -> bool:
+    return bool(texto) and em_voz_alta.is_set() and not pausado.is_set() and voz.diz(texto, depois=True)
+
+
+def liga_falas(sim: bool) -> None:
+    if sim and not voz.abre():
+        return
+    (em_voz_alta.set if sim else em_voz_alta.clear)()
+    if not sim:
+        voz.para() if lendo.is_set() else voz.fecha()
+    guarda_ajustes()
+    avisos.put(("fala", f"Vou dizer em voz alta o que eu responder, com {voz.nome}" if sim else "Fico em silêncio: só escrevo"))
+
+
 def le(qual: str = "") -> None:
     """Lê o lado pedido, ou o que está na tela."""
     lado = tela_anki.lado()
@@ -437,7 +473,7 @@ def liga_leitura(sim: bool) -> None:
     if sim:
         mexeu.set()
     else:
-        voz.fecha()
+        voz.para() if em_voz_alta.is_set() else voz.fecha()
     guarda_ajustes()
     avisos.put(("fala", f"Leitura dos cartões ligada, com {voz.nome}" if sim else "Leitura dos cartões desligada"))
 
@@ -473,7 +509,7 @@ def novidade(visto: tuple, vezes: int) -> tuple:
             if pausado.is_set():
                 return visto  # lê quando a pessoa voltar
             if not (marca[0] and marca[1:] == avalia.corrigindo):  # esta só é lida para quem errou
-                voz.diz(texto)
+                voz.diz(texto, depois=bool(_dita) and voz.texto.endswith(_dita[1]))  # não corta a fala da IA
             return marca
         if not lado and visto:
             voz.para()  # acabou a revisão
@@ -495,20 +531,95 @@ def firme(marca: tuple, visto: tuple) -> bool:
     return True
 
 
+# ------------------------------------------------- o que foi dito, para o painel do Anki
+_NOTA = re.compile(r"(?:Anki: )?(De novo|Difícil|Bom|Fácil)\.\s*")
+
+
+@dataclass
+class Fala:
+    nota: str  # a do cartão, se a fala trouxe uma
+    texto: str
+    ouvi: str  # o que a pessoa tinha dito
+
+
+class Diario:
+    """As últimas falas da IA, cada uma com a nota e com o que ela ouviu."""
+
+    def __init__(self):
+        self.falas, self.ouvi, self.nova = collections.deque(maxlen=20), "", True
+
+    def ouviu(self, texto: str) -> None:
+        self.ouvi, self.nova = texto, True
+
+    def disse(self, texto: str) -> None:
+        nota = _NOTA.match(texto)
+        fala = Fala(nota[1] if nota else "", _ENSINA.sub("", texto[nota.end() :] if nota else texto).strip(), self.ouvi)
+        # A nota é mostrada antes e depois de o botão ser apertado: é a mesma fala.
+        if not self.nova and self.falas and (self.falas[-1].nota, self.falas[-1].texto) == (fala.nota, fala.texto):
+            return
+        self.falas.append(fala)
+        self.nova = False
+
+
 # ------------------------------------------------------------------ ajustes
+TAMANHOS = ("círculo", "regular", "grande", "anki")
+tamanho = antes_do_anki = "regular"
+
+
+def muda_tamanho(novo: str) -> None:
+    """O pop-up vira círculo, barra, barra grande ou painel ao lado do Anki."""
+    global tamanho, antes_do_anki
+    if novo == "anterior":
+        novo = antes_do_anki if tamanho == "anki" else tamanho
+    if tamanho != "anki":
+        antes_do_anki = tamanho
+    tamanho = novo
+    guarda_ajustes()
+
+
+SOME_S = 1.0  # quanto o painel espera, com outro programa na frente, antes de encolher
+
+
+class Forma:
+    """Qual forma aparece agora. O painel do Anki só vale com o Anki na frente: sobre
+    outro programa ele taparia a tela, então o pop-up volta ao tamanho de antes."""
+
+    def __init__(self):
+        self.visto, self.encosto = 0.0, janelas.Encosto()
+
+    def agora(self) -> str:
+        if tamanho != "anki":
+            return tamanho
+        if anki.em_uso():
+            self.visto = time.monotonic()
+        return "anki" if time.monotonic() - self.visto < SOME_S else antes_do_anki
+
+    def arruma_o_anki(self, ate: int) -> None:
+        """O Anki fica com a tela até o ponto `ate` enquanto o modo durar, e depois volta como estava."""
+        if tamanho != "anki":
+            self.encosto.devolve()
+        elif (h := anki.janela()) and h != self.encosto.h:
+            self.encosto.encosta(h, ate)
+
+
 def guarda_ajustes() -> None:
-    AJUSTES.write_text(json.dumps({"voz": voz.nome, "ler": lendo.is_set()}, ensure_ascii=False), "utf-8")
+    a = {"voz": voz.nome, "ler": lendo.is_set(), "falar": em_voz_alta.is_set(), "tamanho": tamanho, "antes do anki": antes_do_anki}
+    AJUSTES.write_text(json.dumps(a, ensure_ascii=False), "utf-8")
 
 
 def le_ajustes() -> None:
+    global tamanho, antes_do_anki
     try:
         a = json.loads(AJUSTES.read_text("utf-8"))
     except (OSError, ValueError):
         return
     if a.get("voz") in leitor.VOZES:
         voz.nome = a["voz"]
-    if a.get("ler") and voz.abre():
-        lendo.set()
+    if a.get("tamanho") in TAMANHOS and a.get("antes do anki") in TAMANHOS[:3]:
+        tamanho, antes_do_anki = a["tamanho"], a["antes do anki"]
+    for qual, chave in ((lendo, "ler"), (em_voz_alta, "falar")):
+        if a.get(chave) and voz.abre():
+            qual.set()
 
 
 MODOS = {
@@ -610,8 +721,8 @@ async def voz_continua(args, cfg, decider, brain, out):
 def instala() -> None:
     motores.instala()
     microfone.instala()
-    motores.ao_falar = lambda texto: avisos.put(("fala", texto))
-    motores.atalho = lambda cerebro, pedido: avalia.corrige(cerebro, pedido, tela_anki, deu_nota, voz if lendo.is_set() else None)
+    motores.ao_falar = fala_da_ia
+    motores.atalho = lambda cerebro, pedido: avalia.corrige(cerebro, pedido, tela_anki, deu_nota, voz, lendo.is_set())
     microfone.paciencia = espera
     microfone.tocando = lambda: voz.soando()
     voz.ja_falam = lambda: pausado.is_set() or microfone.falando() and microfone.volume() >= avalia.PERTO_DB

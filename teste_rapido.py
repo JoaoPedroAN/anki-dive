@@ -45,6 +45,7 @@ def _proibido(*a, **k):
 # Os testes nunca abrem, digitam, clicam nem mexem em janela de verdade.
 janelas.WindowsBackend = janelas.os.startfile = janelas.abre_no_explorador = janelas.atalhos.abre = _proibido
 janelas.traz = janelas._u32.PostMessageW = janelas._u32.ShowWindow = janelas._u32.keybd_event = _proibido
+janelas._u32.SetWindowPos = janelas._u32.ShowWindowAsync = janelas._u32.SetWindowPlacement = _proibido
 
 
 def _sem_anki(*a, **k):
@@ -52,7 +53,7 @@ def _sem_anki(*a, **k):
 
 
 # Nem veem o Anki da pessoa, que pode estar aberto numa revisão de verdade.
-anki._u32.PostMessageW, anki.chama, anki.janela, anki.na_frente = _proibido, _sem_anki, lambda: 0, lambda: False
+anki._u32.PostMessageW, anki.chama, anki.janela, anki.na_frente, anki.em_uso = _proibido, _sem_anki, lambda: 0, lambda: False, lambda: False
 # Nem ligam o microfone de verdade.
 microfone.Microfone.confere = lambda self: None
 
@@ -463,14 +464,14 @@ win+print: Tira um print"""
         self.assertEqual((c.texto(), c.combinados()), ("", []))
 
 
-class SemIA(unittest.TestCase):
-    """O caminho de cada fala: feita aqui, mandada à assinatura ou ignorada."""
+class Escuta(unittest.TestCase):
+    """Base: Anki na frente, voz e computador falsos."""
 
     def setUp(self):
         self.apertou, self.disse = [], []
         self.lado = ""
         self.voz = NS(falando=False, nome="Francisca", soou=False, texto="", para=lambda: self.voz.falando and self.disse.append("parou"),
-                      diz=lambda t: self.disse.append(t) or True)  # fmt: skip
+                      diz=lambda t, depois=False: self.disse.append(t) or True, abre=lambda: True, fecha=lambda: self.disse.append("fechou"))  # fmt: skip
         self.voz.cobre = lambda inicio: self.voz.soou
         tela = NS(lado=lambda: self.lado, aperta=lambda b: self.apertou.append(b) or "")
         self.feitas, self.deu = [], True  # o que faria no computador, e se daria certo
@@ -493,6 +494,10 @@ class SemIA(unittest.TestCase):
         self.avisos()
 
     avisos = lambda self: [rapido.avisos.get() for _ in range(rapido.avisos.qsize())]  # noqa: E731
+
+
+class SemIA(Escuta):
+    """O caminho de cada fala: feita aqui, mandada à assinatura ou ignorada."""
 
     def test_anki_nao_passa_pela_ia(self):
         self.lado = "pergunta"
@@ -907,6 +912,189 @@ class Termos(unittest.TestCase):
             self.assertEqual(rapido.ouvido.grafia("Septriaxona"), "Septriaxona")
 
 
+class Tamanhos(Escuta):
+    def test_por_voz(self):
+        for texto, qual in (
+            ("Modo círculo", "círculo"), ("Vira uma bolinha", "círculo"), ("Tamanho pequeno.", "círculo"), ("Tamanho normal", "regular"), ("Volta para o tamanho regular", "regular"),
+            ("Tamanho grande, por favor", "grande"), ("Modo Anki.", "anki"), ("Liga o modo Anki", "anki"), ("Coloca no modo Anki", "anki"), ("Fica do lado do Anki", "anki"),
+            ("Sai do modo Anki", "anterior"), ("Desliga o modo Anki", "anterior"),
+        ):  # fmt: skip
+            self.assertEqual(atalhos.entende(texto), ("tamanho", qual), texto)
+        for texto in ("Modo normal", "Abre o Anki", "Vai para o Anki", "Fica pequeno", "Modo rápido", "Aumenta o zoom", "Vira a carta", "Edema de tamanho grande"):
+            self.assertNotEqual((atalhos.entende(texto, "pergunta", True) or ("",))[0], "tamanho", texto)
+
+    def test_sair_do_modo_anki_volta_para_o_tamanho_de_antes(self):
+        with mock.patch.object(rapido, "tamanho", "círculo"), mock.patch.object(rapido, "antes_do_anki", "regular"), mock.patch.object(rapido, "guarda_ajustes", lambda: None):
+            for novo, fica in (("anki", "anki"), ("anki", "anki"), ("anterior", "círculo"), ("anterior", "círculo"), ("grande", "grande"), ("anki", "anki"), ("anterior", "grande")):
+                rapido.para_a_ia({"anki": "Modo Anki", "anterior": "Sai do modo Anki", "grande": "Tamanho grande"}[novo])
+                self.assertEqual(rapido.tamanho, fica)
+
+
+    def test_o_painel_so_aparece_com_o_anki_na_frente(self):
+        relogio, frente = [100.0], [True]
+        with mock.patch.object(rapido, "time", NS(monotonic=lambda: relogio[0])), mock.patch.object(anki, "em_uso", lambda: frente[0]), \
+             mock.patch.multiple(rapido, tamanho="anki", antes_do_anki="círculo"):  # fmt: skip
+            f = rapido.Forma()
+            self.assertEqual(f.agora(), "anki")
+            frente[0] = False
+            relogio[0] += 0.5
+            self.assertEqual(f.agora(), "anki", "uma janela que pisca não troca a forma")
+            relogio[0] += 0.6
+            self.assertEqual(f.agora(), "círculo", "o painel taparia o outro programa")
+            frente[0] = True
+            self.assertEqual(f.agora(), "anki")
+            rapido.tamanho = "grande"
+            self.assertEqual(f.agora(), "grande")
+
+    def test_o_anki_encosta_uma_vez_e_volta_quando_o_modo_acaba(self):
+        f, feito, aberta = rapido.Forma(), [], [0]
+        f.encosto = NS(h=0, encosta=lambda h, ate: feito.append((h, ate)) or setattr(f.encosto, "h", h), devolve=lambda: feito.append("volta"))
+        with mock.patch.object(anki, "janela", lambda: aberta[0]), mock.patch.object(rapido, "tamanho", "anki"):
+            f.arruma_o_anki(1200)
+            self.assertEqual(feito, [], "o Anki ainda não está aberto")
+            aberta[0] = 7
+            f.arruma_o_anki(1200)
+            f.arruma_o_anki(1200)
+            self.assertEqual(feito, [(7, 1200)], "se a pessoa mudar a janela depois, fica como ela quer")
+            aberta[0] = 9  # fechou e abriu de novo
+            f.arruma_o_anki(1200)
+            rapido.tamanho = "regular"
+            f.arruma_o_anki(1200)
+        self.assertEqual(feito, [(7, 1200), (9, 1200), "volta"])
+
+
+class FalaAlto(Escuta):
+    """As falas da IA em voz alta, para quem não está olhando a tela."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(rapido.em_voz_alta.clear)
+        self.addCleanup(rapido.pausado.clear)
+        p = mock.patch.object(rapido, "guarda_ajustes", lambda: None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ouvidas(self, *falas):
+        self.disse.clear()
+        for f in falas:
+            rapido.fala_da_ia(f)
+        return list(self.disse)
+
+    def test_so_fala_se_a_pessoa_ligar_e_sempre_mostra(self):
+        self.assertEqual(self.ouvidas("Abri o PubMed."), [])
+        self.assertEqual(self.avisos(), [("fala", "Abri o PubMed.")])
+        rapido.liga_falas(True)
+        self.assertEqual(self.ouvidas("Abri o PubMed."), ["Abri o PubMed."])
+        rapido.pausado.set()
+        self.assertEqual(self.ouvidas("Outra coisa."), [], "pausado: silêncio")
+        rapido.pausado.clear()
+        rapido.liga_falas(False)
+        self.assertEqual(self.ouvidas("Abri o PubMed."), [])
+
+    def test_a_nota_e_dita_uma_vez_por_cartao_e_sem_ensinar_comando(self):
+        rapido.em_voz_alta.set()
+        rapido.cerebro = NS(task="Ceftriaxona")
+        nota = "Difícil. Faltou a azitromicina."
+        self.assertEqual(self.ouvidas(nota, nota + ' Se ouvi errado, diga "desfazer"'), [nota], "o microfone ouviria o comando")
+        rapido.cerebro = NS(task="Ceftriaxona")  # outro cartão, a mesma fala
+        self.assertEqual(self.ouvidas(nota), [nota])
+        self.assertEqual(self.ouvidas("Bom. Igual à resposta do cartão."), ["Bom."], "quem acertou já vai para o próximo")
+
+    def test_o_painel_guarda_as_falas_com_a_nota_e_sem_repetir(self):
+        d = rapido.Diario()
+        d.ouviu("Ceftriaxona")
+        d.disse("Difícil. Faltou a azitromicina.")
+        d.disse('Difícil. Faltou a azitromicina. Se ouvi errado, diga "desfazer"')  # a mesma, depois de apertar o botão
+        self.assertEqual([(f.nota, f.texto, f.ouvi) for f in d.falas], [("Difícil", "Faltou a azitromicina.", "Ceftriaxona")])
+        d.ouviu("Doença de Graves")
+        d.disse("Bom. Igual à resposta do cartão.")
+        d.disse("Anki: De novo. Para voltar, diga \"desfazer\"")  # nota dada por comando de voz
+        d.disse("Abri o PubMed.")
+        self.assertEqual([(f.nota, f.texto) for f in d.falas], [("Difícil", "Faltou a azitromicina."), ("Bom", "Igual à resposta do cartão."), ("De novo", ""), ("", "Abri o PubMed.")])
+        d.ouviu("Doença de Graves")
+        d.disse("Bom. Igual à resposta do cartão.")
+        self.assertEqual(len(d.falas), 5, "outro cartão com a mesma fala é outra linha")
+        d.ouviu("Pancreatite")
+        self.assertEqual((d.ouvi, d.falas[-1].ouvi), ("Pancreatite", "Doença de Graves"))
+        for n in range(40):
+            d.disse(f"fala {n}")
+        self.assertLess(len(d.falas), 21)
+
+    def test_a_propria_voz_nao_aperta_a_nota(self):
+        """O microfone ouve o computador dizer "Difícil", com a resposta na tela."""
+        self.lado, self.voz.soou, self.voz.falando, self.voz.texto = "resposta", True, True, "Difícil. Faltou a cetonemia."
+        with mock.patch.object(microfone, "limpa", lambda: 0.1), mock.patch.object(avalia, "por_cima", lambda dito, lido: False):
+            self.assertFalse(rapido.para_a_ia("Difícil."))
+            self.assertEqual(self.apertou, [])
+            rapido.para_a_ia("Errei.")  # isto o computador não disse: é a pessoa
+            self.assertEqual(self.apertou, ["errei"])
+
+    def test_a_pergunta_de_risco_tambem_e_dita(self):
+        rapido.em_voz_alta.set()
+        rapido.cerebro = NS(task="Mande mensagem", pergunta='clicar em "Enviar"', liberado=None, killswitch=rapido.safety.KillSwitch())
+        with mock.patch.object(rapido.winsound, "Beep"), mock.patch.object(rapido, "ESPERA_AUTORIZACAO_S", 0.1):
+            asyncio.run(rapido.confirma("cmd", NS(reason="risk 1.00", action="confirm", force=False)))
+        self.assertEqual(self.disse[0], 'Posso clicar em "Enviar"? Toque no Ctrl para autorizar.')
+
+    def test_liga_e_desliga_por_voz(self):
+        for texto, sim in (("Fala em voz alta", True), ("Para de falar", False), ("Quero ouvir as suas falas", True), ("Desliga a sua voz", False), ("Liga a sua voz", True), ("Fica quieto", False)):
+            rapido.para_a_ia(texto)
+            self.assertEqual(rapido.em_voz_alta.is_set(), sim, texto)
+        self.assertEqual(atalhos.entende("Liga a leitura"), ("leitura", True), "ler os cartões é outra coisa")
+
+
+class AoLadoDoAnki(unittest.TestCase):
+    """O Anki encolhe para caber ao lado do painel e volta como estava."""
+
+    def setUp(self):
+        self.onde, self.maxima, self.minima, self.minimizada = (-8, -8, 1928, 1040), True, 400, False
+        u = NS(IsZoomed=lambda h: self.maxima, IsIconic=lambda h: self.minimizada, GetForegroundWindow=lambda: 7, GetWindowPlacement=lambda h, p: 1,
+               ShowWindowAsync=self.mostra, SetWindowPlacement=lambda h, p: self.muda((-8, -8, 1928, 1040), True))  # fmt: skip
+        for nome, valor in (("_u32", u), ("_dwm", NS(DwmGetWindowAttribute=self.visivel)), ("_onde", lambda h: self.onde), ("area_util", lambda h=0: (0, 0, 1920, 1032)),
+                            ("_move", lambda h, e, t, d, b: self.muda((e, t, max(d, e + self.minima), b), False))):  # fmt: skip
+            p = mock.patch.object(janelas, nome, valor)
+            p.start()
+            self.addCleanup(p.stop)
+        self.e = janelas.Encosto()
+
+    def muda(self, onde, maxima):
+        self.onde, self.maxima, self.minimizada = onde, maxima, False
+
+    def mostra(self, h, como):
+        self.muda((100, 100, 900, 700), False)
+
+    def visivel(self, h, qual, r, n):
+        r._obj.left, r._obj.top, r._obj.right, r._obj.bottom = self.onde[0] + 7, self.onde[1], self.onde[2] - 7, self.onde[3] - 7
+
+    def test_encosta_sem_frestas_e_volta_a_ficar_maximizado(self):
+        self.e.encosta(7, 1160)
+        self.assertEqual((self.onde, self.maxima), ((-7, 0, 1167, 1039), False), "7 pontos de borda invisível de cada lado")
+        self.e.encosta(7, 1100)  # o painel mudou de largura
+        self.assertEqual(self.onde[2], 1107)
+        self.e.devolve()
+        self.assertEqual((self.onde, self.maxima), ((-8, -8, 1928, 1040), True))
+
+    def test_janela_que_nao_estava_maximizada_volta_para_onde_estava(self):
+        self.muda((200, 50, 1200, 800), False)
+        self.e.encosta(7, 1160)
+        self.e.devolve()
+        self.assertEqual((self.onde, self.maxima), ((200, 50, 1200, 800), False))
+
+    def test_se_a_pessoa_mexeu_na_janela_fica_como_ela_deixou(self):
+        self.e.encosta(7, 1160)
+        self.muda((300, 300, 900, 900), False)
+        self.e.devolve()
+        self.assertEqual(self.onde, (300, 300, 900, 900))
+        self.e.devolve()  # nada a devolver
+
+    def test_janela_que_nao_encolhe_tanto_tambem_volta(self):
+        self.minima = 1500
+        self.e.encosta(7, 1160)
+        self.assertEqual(self.onde[2], 1493)
+        self.e.devolve()
+        self.assertTrue(self.maxima)
+
+
 class TextoDoCartao(unittest.TestCase):
     def test_so_o_que_interessa_ouvir(self):
         frente = ('<style>.a{color:red}</style><div class="badge x">Residência</div><div>Homem, 62 anos.</div>'
@@ -931,10 +1119,25 @@ class TextoDoCartao(unittest.TestCase):
     def test_texto_longo_vai_em_partes_sem_perder_nada(self):
         texto = "Primeira frase. " + "palavra " * 80 + "fim? Última."
         p = leitor.partes(texto)
-        self.assertEqual((p[0], p[-1]), ("Primeira frase.", "Última."))
-        self.assertTrue(all(len(x) <= 221 for x in p))
+        self.assertTrue(len(p) > 1 and all(len(x) <= 221 for x in p), p)
         self.assertEqual(" ".join(p).split(), texto.split())
         self.assertEqual(leitor.partes(" \n ... "), [])
+
+    def test_frases_curtas_vao_juntas(self):
+        """Cada parte é um pedido à Microsoft: separadas, "Difícil. Faltou a cetonemia." levava 4,3 s, e não 2,9."""
+        self.assertEqual(leitor.partes("Difícil. Faltou a cetonemia."), ["Difícil. Faltou a cetonemia."])
+        self.assertEqual(leitor.partes("Hiperglicemia\nAcidose metabólica\nCetonemia"), ["Hiperglicemia. Acidose metabólica. Cetonemia"], "a linha vira uma pausa")
+
+    def test_a_primeira_fala_que_falha_tenta_de_novo_sozinha(self):
+        """Com o Edge recém-aberto, a primeira às vezes volta com "synthesis-failed", e a seguinte sai."""
+        avisou = []
+        v = leitor.Voz(avisou.append)
+        with mock.patch.object(v, "abre", return_value=True), mock.patch.object(leitor.threading, "Timer"), mock.patch("builtins.print"):
+            v.diz("Bom.")
+            v.recebe({"id": v.id, "erro": "synthesis-failed"})
+            self.assertEqual((v.ordens.qsize(), v.falando, avisou), (2, True, []))
+            v.recebe({"id": v.id, "erro": "synthesis-failed"})
+            self.assertEqual((v.falando, len(avisou)), (False, 1), "sem internet: avisa em vez de insistir")
 
     def test_voz_sabe_quando_o_microfone_pode_ter_ouvido_ela(self):
         v = leitor.Voz()
@@ -955,6 +1158,20 @@ class TextoDoCartao(unittest.TestCase):
             v.diz("Qual a dose?")
             v.recebe({"id": v.id, "comecou": 1})
             self.assertFalse(v.falando, "a pessoa já respondia: não falo por cima")
+
+    def test_uma_fala_espera_a_outra_acabar(self):
+        v, pedidas = leitor.Voz(), lambda: [(o["partes"], o["depois"]) for o in (v.ordens.get() for _ in range(v.ordens.qsize())) if o]
+        with mock.patch.object(v, "abre", return_value=True), mock.patch.object(leitor.threading, "Timer"), mock.patch("builtins.print"):
+            v.diz("Difícil. Faltou a dose.")
+            v.diz("1 grama", depois=True)
+            self.assertEqual(pedidas(), [(["Difícil. Faltou a dose."], False), (["1 grama"], True)])
+            self.assertEqual(v.texto, "Difícil. Faltou a dose. 1 grama", "é isto que o microfone pode ouvir")
+            v.recebe({"id": v.id, "comecou": 1})
+            v.diz("Próxima pergunta", depois=True)
+            self.assertEqual((v.pedida, v.falando), (0.0, True), "já sai som: a que espera a vez não está atrasada")
+            v.recebe({"id": v.id, "acabou": 1})
+            v.diz("Outra", depois=True)
+            self.assertEqual(pedidas()[-1], (["Outra"], False), "não havia o que esperar")
 
 
 class Consumo(unittest.TestCase):
@@ -1365,11 +1582,17 @@ class Popup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(rapido, "AJUSTES", Path(d) / "a.json"), \
              mock.patch.object(rapido, "voz", NS(nome="Thalita", abre=lambda: True)):  # fmt: skip
             rapido.lendo.set()
+            rapido.em_voz_alta.set()
+            self.addCleanup(rapido.em_voz_alta.clear)
+            self.addCleanup(setattr, rapido, "tamanho", rapido.tamanho)
+            rapido.tamanho = "grande"
             rapido.guarda_ajustes()
+            rapido.tamanho = "regular"
             rapido.voz.nome = "Francisca"
             rapido.lendo.clear()
+            rapido.em_voz_alta.clear()
             rapido.le_ajustes()
-            self.assertEqual((rapido.voz.nome, rapido.lendo.is_set()), ("Thalita", True))
+            self.assertEqual((rapido.voz.nome, rapido.lendo.is_set(), rapido.em_voz_alta.is_set(), rapido.tamanho), ("Thalita", True, True, "grande"))
             rapido.AJUSTES.write_text("estragado", "utf-8")
             rapido.le_ajustes()
 

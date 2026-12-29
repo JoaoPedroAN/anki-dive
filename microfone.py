@@ -80,6 +80,7 @@ class Ouvinte:
         self.fala: list = []  # (som, volume se houver voz) de cada janela da fala aberta
         self.fortes: list = []  # os 4 maiores volumes dela: um estalo só não conta
         self.com_voz, self.quieto = False, 0  # há voz nesta janela? há quantas a pessoa se calou?
+        self.agora = -60.0  # o volume desta janela, em dB
         self.espera = ESPERA_S  # quantos segundos calada encerram esta fala
         self.desde = 0.0  # quando a última fala começou
         self.anuncia = False  # quem ouve chegou no meio da fala e não soube que ela começou
@@ -101,7 +102,7 @@ class Ouvinte:
         onda = np.frombuffer(som, np.int16).astype(np.float32) / 32768
         chance, antes = self.silero.chance(onda), self.com_voz
         # O volume como chegou, antes de baixado para não estourar.
-        volume = 10 * math.log10(float((onda**2).mean()) / self.ganho**2 + 1e-12)
+        volume = self.agora = 10 * math.log10(float((onda**2).mean()) / self.ganho**2 + 1e-12)
         eco = tocando()
         vale = volume - (ECO_DB if eco else 0)
         self.com_voz = chance >= (SEGUE if self.fala else VOZ) and (not self.fala or vale >= self.fortes[-1] - FUNDO_DB)
@@ -334,6 +335,13 @@ def desde() -> float | None:
 def volume() -> float:
     """O volume da última fala, em dB: perto do microfone, de -25 para cima."""
     return ouvinte.fortes[-1] if ouvinte and ouvinte.fortes else 0.0
+
+
+def nivel() -> float:
+    """De 0 a 1, a força da voz neste instante, para o pop-up mostrar que está ouvindo."""
+    if calado.is_set() or not (ouvinte and ouvinte.com_voz):
+        return 0.0
+    return min(1.0, max(0.2, (ouvinte.agora + 50) / 35))
 
 
 def limpa() -> float:
