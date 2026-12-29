@@ -41,7 +41,7 @@ MEDIDAS = {
 
 def linha_do_atalho(pasta: Path) -> str:
     """A mesma do atalho da Área de Trabalho. "Real" aqui é seguro: o palco troca as mãos do programa."""
-    return f'conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{pasta / "falar.ps1"}" -Real'
+    return f'conhost.exe --headless "{VENV / "Scripts" / "python.exe"}" -X utf8 "{pasta / "abrir.pyw"}" --real'
 
 
 def copia(pasta: Path) -> None:
