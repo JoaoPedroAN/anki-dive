@@ -940,6 +940,8 @@ def ciclo(real: bool, registro: Registro) -> None:
     avisos.put(("motor", nome_do_motor(rodizio.atual)))
     if rodizio.atual.startswith("chatgpt:"):  # adianta enquanto a voz carrega
         threading.Thread(target=lambda: tenta(motores.comando_chatgpt), daemon=True).start()
+    elif split_spec(rodizio.atual)[0] in motores.agentes.TIPOS:
+        tenta(motores.ponte)  # o servidor das ferramentas também abre enquanto a voz carrega
     detector = threading.Thread(target=microfone.prepara, daemon=True)
     detector.start()
     ouvido.carrega()
