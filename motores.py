@@ -48,6 +48,7 @@ LIMITE_S = 240  # tarefa conduzida pelo Claude ou Antigravity
 SEM_SINAL_S = 25  # o Claude ou o Antigravity calado por tanto tempo travou
 LIMITE_LIVRE_S = 900  # com permissão total, qualquer assinatura pode ir até aqui
 BOTOES = 100  # quantos botões e campos da tela vão na lista para a IA
+JUNTOS_S = 0.2  # foto e lista de botões começadas com menos que isto de diferença mostram a mesma tela
 PAUSA = "pausado"  # por que a tarefa parou, quando foi a pessoa que pausou
 MORRE_S = 0.3  # quanto a tarefa mandada parar tem para acabar sozinha
 SIMULADO = (
@@ -210,10 +211,19 @@ class Tabela:
     received = 0  # com 1, o Freefall perguntaria a cada clique em tela sem botões; quem confere o clique é `_alvo`
 
     def __init__(self, anel):
-        self.anel, self.atual = anel, None
+        self.anel, self.atual, self.adiantada = anel, None, None
+
+    def adianta(self, agora: float) -> None:
+        """Lê os botões enquanto a primeira foto é tirada, porque a IA espera pelas duas coisas."""
+        self.adiantada = agora, asyncio.create_task(asyncio.to_thread(mesa.controles))
 
     async def wait_for(self, seq: int, largura: int, altura: int, timeout: float = 0) -> ElementTable | None:
-        quadro, vistos, tela = self.anel.newest(), await asyncio.to_thread(mesa.controles), {}
+        quadro, adiantada, self.adiantada = self.anel.newest(), self.adiantada, None
+        if adiantada and quadro.t - adiantada[0] < JUNTOS_S:
+            lista = adiantada[1]
+        else:  # a tela mudou, ou só agora deu imagem: os botões de antes podem ser de outra janela
+            lista = asyncio.to_thread(mesa.controles)
+        vistos, tela = await lista, {}
         onde = Mapping.for_frame(quadro)
         for c in vistos:
             meio = onde.to_shot(*c.meio)
@@ -427,6 +437,8 @@ class Cerebro(Brain):
         r = atalho and await self._pelo_atalho(task)
         if not r:
             self.ring.fotografa()  # até aqui não há foto nenhuma: a primeira já é a tela deste pedido, e não uma de antes
+            if self._abrindo is None or self._abrindo.done():  # se não, a espera por ele já esconde a da foto
+                self.elements.adianta(self.clock.now())
             r = await (self._ate_mandarem_parar(super()._run(task)) if self.agente is None else self._conduz(task))
         resposta = " ".join(self.said) or r.summary or ""
         # O que a pausa cortou podia ser conversa com outra pessoa: não vai junto com o próximo pedido.
