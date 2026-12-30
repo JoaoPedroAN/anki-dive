@@ -4,7 +4,7 @@
 
 ## Estado
 - Instalado e em uso todos os dias, em um notebook com Windows 11, 8 GB de memória (costuma ter perto de 1 GB livre) e tela de 1920 x 1080.
-- 330 testes automáticos passando (152 + 59 + 32 + 6 + 28 + 25 + 28).
+- 336 testes automáticos passando (156 + 61 + 32 + 6 + 28 + 25 + 28).
 - Repositório privado no GitHub: `freefall-voz`. As cinco primeiras versões do histórico foram reconstruídas de cópias zip, porque o Git só entrou em 29/12/2026.
 
 ## Linha do tempo
@@ -18,6 +18,7 @@
 | 29/12 | Pausar a qualquer momento e engrenagem com 26 modelos | o programa ouvia conversas com outras pessoas e já agia |
 | 29/12 | quatro tamanhos (círculo, regular, grande e ao lado do Anki), falas em letra grande e em voz alta, desenho novo | queria o pop-up mais enxuto, e ler as falas com clareza durante a revisão |
 | 29/12 | otimização medida: janela em 0,65 s, comando em 0,26 s, tela fotografada só quando a IA vai olhar | queria o projeto mais veloz |
+| 30/12 | leitura: a fala do cartão sai antes da nota, e a oclusão lê só a resposta | a fala saía em cima do cartão seguinte, e os de oclusão repetiam a pergunta |
 
 ## Decisões da pessoa (não mudar sem perguntar)
 - Usar as assinaturas (ChatGPT, Claude, Antigravity), não API paga.

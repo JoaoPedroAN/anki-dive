@@ -169,6 +169,8 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - Ideias trazidas do BUA Dive 3.0.0 (MIT, https://github.com/AliSharjeell/BUADive), reescritas aqui: comandos sem IA, lista numerada dos botões para a IA, abrir pelo nome, memória da sessão e permissão total. Não vieram: desenho, Blender e jogos.
 
 ## Defeitos corrigidos, com teste
+- A fala sobre um cartão ("Bom…") só saía depois de o botão da nota ser apertado, em cima da pergunta seguinte. Agora sai com a resposta ainda na tela, e a nota espera ela acabar. Se o cartão já passou, a fala fica só escrita, e o cartão novo cala o que sobrou do anterior (30/12/2026).
+- Nos cartões de oclusão, o verso repete a frente sem marcar onde a resposta começa: a pergunta era lida outra vez, junto com o nome do botão "Mostrar todas". Agora se lê só a resposta. E o mesmo cartão não é relido se os botões do Anki somem por um instante (30/12/2026).
 - Pedidos que não terminavam iam junto com os seguintes, porque a lista de tarefas do Freefall ficava em disco. Agora cada pedido começa do zero.
 - O que era dito enquanto o modelo pensava se perdia. Agora chega a ele ou vira o próximo pedido.
 - "Freefall" sozinho ia para a IA como se fosse um pedido.
@@ -196,7 +198,7 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 
 ## Testes
 - `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`), `teste_microfone.py` (detector de fala real, sem abrir microfone), `teste_visual.py` (janelas de verdade, que nunca aparecem na tela), `teste_anki.py` (botões do Anki, com um Anki de mentira) e `teste_abertura.py` (a abertura, a passagem da janela e a chave do Gemini, sempre inventada).
-- São 330 testes (152 + 59 + 6 + 32 + 28 + 25 + 28). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
+- São 336 testes (156 + 61 + 6 + 32 + 28 + 25 + 28). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
 - Oito comandos no ruído imitado do Lark A1, pelo pop-up inteiro: 0,45 s da fala à ação, pior caso 0,52 s (28/12/2026, antes da otimização; não repetido depois dela).
 - Revisão de cartões inteira em tempo real, com a regra dita por voz, leitura simulada e ChatGPT Terra: 3 de 3 na última rodada, com respostas começando antes de a leitura acabar. Com Claude Haiku, sem leitura: 3 de 4. A que falhou foi o modelo de voz, que escreveu hipo onde foi dito hiper.
 - Feito também na tela de verdade, com janelas de teste: clicar, ditar, rolar, minimizar, trazer, fechar, trocar de aba e autorizar com o Ctrl (apertado por programa). E com as três IAs de verdade em uma tela falsa do Anki: regra por voz, comparação e nota.

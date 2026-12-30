@@ -436,7 +436,11 @@ def fala_da_ia(texto: str) -> None:
     avisos.put(("resposta", texto))
     dizer = "Bom." if texto.startswith("Bom. Igual") else _ENSINA.sub("", texto).strip()
     repetida = _dita and _dita[0] is cerebro and _dita[1] == dizer
-    if not repetida and diz(dizer):
+    if repetida or not em_voz_alta.is_set():
+        return
+    if getattr(cerebro, "cartao", None) and cerebro._passou_do_cartao():
+        return  # dita agora, sairia em cima da pergunta seguinte: fica só escrita
+    if diz(dizer):
         _dita = cerebro, dizer
 
 
@@ -491,7 +495,7 @@ def acompanha() -> None:
     """Com a leitura ligada, lê cada cartão que aparece, por voz ou por clique."""
     visto: tuple = ()
     while True:
-        pressa = mexeu.wait(0.5)
+        pressa = mexeu.wait(0.2 if lendo.is_set() else 0.5)  # a leitura do cartão que saiu da tela para neste tempo
         mexeu.clear()
         if not lendo.is_set():
             visto = ()
@@ -503,29 +507,42 @@ def acompanha() -> None:
 
 
 def novidade(visto: tuple, vezes: int) -> tuple:
-    """Lê o cartão se ele mudou. Depois de um comando, insiste até mudar."""
+    """Lê o cartão se ele mudou. Depois de um comando, insiste até mudar. `visto`: o último
+    lido, com "fora" no fim se a revisão saiu da tela depois dele."""
+    lida = visto[:3]
     for _ in range(vezes):
         lado = tela_anki.lado()
         marca, texto = anki.cartao(lado == "resposta") if lado else ((), "")
-        if marca and marca != visto and firme(marca, visto):
+        if marca and (marca == lida or lida and lida[0] and marca[1:] == lida[1:]):  # já li, ou é a pergunta do cartão que já virou
+            visto = lida
+        elif marca and firme(marca, visto):
             if pausado.is_set():
                 return visto  # lê quando a pessoa voltar
             if not (marca[0] and marca[1:] == avalia.corrigindo):  # esta só é lida para quem errou
-                voz.diz(texto, depois=bool(_dita) and voz.texto.endswith(_dita[1]))  # não corta a fala da IA
+                voz.diz(texto)  # cala o que ainda vinha do cartão anterior
             return marca
-        if not lado and visto:
-            voz.para()  # acabou a revisão
-            return ()
+        if not lado and visto and visto == lida and saiu_da_revisao():
+            voz.para()  # acabou a revisão. O cartão fica lembrado: os botões podem ter só demorado a aparecer
+            return (*lida, "fora")
         if vezes > 1:
             time.sleep(0.05)
     return visto
+
+
+def saiu_da_revisao() -> bool:
+    """Os botões sumiram mesmo? Com imagem grande, eles podem só demorar a aparecer."""
+    for _ in range(3):
+        time.sleep(0.1)
+        if tela_anki.lado():
+            return False
+    return True
 
 
 def firme(marca: tuple, visto: tuple) -> bool:
     """Todo cartão começa pela pergunta. Ver a resposta de um cartão novo quer
     dizer, quase sempre, que os botões ainda são os do anterior: espera, para
     não ler a resposta antes da hora."""
-    if marca[0] and marca[1:] != visto[1:]:
+    if marca[0] and marca[1:] != visto[1:3]:
         for _ in range(8):
             time.sleep(0.05)
             if tela_anki.lado() != "resposta":

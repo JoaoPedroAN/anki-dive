@@ -231,14 +231,19 @@ async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> Run
             return None
         # A pessoa vê a resposta antes de o cartão ir embora, com o que faltou; o que ela ainda disser entra na conta.
         soube, ver = time.monotonic(), virou + (VER_S if nota in ("bom", "fácil") else VER_ERRO_S)
-        if nota in ("errei", "difícil") and not microfone.falando() and len(cerebro.transcript) == cerebro.contadas:
-            motores.ao_falar(f"{anki.BOTOES[nota][0].capitalize()}. {frase}")
-            if ler:
+        olhar = soube + 0.25
+        if nota in anki.NOTAS and not microfone.falando() and len(cerebro.transcript) == cerebro.contadas:
+            motores.ao_falar(f"{anki.BOTOES[nota][0].capitalize()}. {frase}")  # antes do botão: depois, sairia em cima da próxima pergunta
+            if ler and nota in ("errei", "difícil"):
                 voz.diz(certa, depois=True)
         while not cerebro.killswitch.stopped and len(cerebro.transcript) == cerebro.contadas and (
             time.monotonic() < ver or microfone.falando() and time.monotonic() < inicio + FALANDO_S or voz.falando and time.monotonic() < soube + LENDO_S
         ):
             await asyncio.sleep(0.03)
+            if time.monotonic() > olhar:  # ouvindo a frase, a pessoa pode dar a nota ela mesma e já responder o próximo
+                if (await asyncio.to_thread(anki.dois_lados))[0] not in (marca, ()):
+                    return RunResult("done")
+                olhar = time.monotonic() + 0.25
         if cerebro.killswitch.stopped:
             return _parou(cerebro)
         if not (novas := cerebro.novas_falas()):

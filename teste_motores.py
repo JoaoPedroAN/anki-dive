@@ -449,7 +449,7 @@ class Fluxo(unittest.TestCase):
             return "NOTA: Difícil\nFRASE: Faltou a azitromicina."
 
         apertou, falas, _ = self.corrige("Ceftriaxona.", ainda_fala, "NOTA: Bom\nFRASE: Certo.")
-        self.assertEqual((apertou, falas), (["mostrar", "bom"], ["Bom. Certo."]))
+        self.assertEqual((apertou, falas), (["mostrar", "bom"], ["Bom. Certo."] * 2))  # escrita antes e depois do botão; dita uma vez só
         self.assertIn("ALOUD: Ceftriaxona. e azitromicina também", Roteiro.perguntas[1])
 
     def test_com_a_leitura_ligada_quem_errou_ouve_a_resposta_certa_ate_o_fim(self):
@@ -482,11 +482,34 @@ class Fluxo(unittest.TestCase):
         self.assertEqual(apertou, ["mostrar", "difícil"])
         self.assertGreater(self.quando[1] - self.quando[0], 0.45)
 
+    def test_quem_acertou_tambem_ouve_a_frase_antes_do_proximo_cartao(self):
+        """O "Bom" era dito só depois de o botão ser apertado, em cima da pergunta seguinte."""
+        voz, ditas = NS(falando=False), []
+
+        def diz(t):
+            ditas.append(time.monotonic())
+            voz.falando = True
+            threading.Timer(1.5, setattr, (voz, "falando", False)).start()
+
+        with mock.patch.object(rapido, "voz", voz):
+            apertou, *_ = self.corrige("Ceftriaxona com azitro.", "NOTA: Bom\nFRASE: Está certo.", ao_falar=diz)
+        self.assertEqual(apertou, ["mostrar", "bom"])
+        self.assertGreater(self.quando[1] - ditas[0], 1.45, "dita com a resposta na tela, e o botão espera ela acabar")
+
+    def test_se_a_pessoa_da_a_nota_enquanto_ouve_a_frase_a_correcao_acaba(self):
+        """A leitura da pergunta seguinte prenderia a correção, e a resposta dela contaria para o cartão velho."""
+        voz, inicio = NS(falando=True), time.monotonic()
+        passa = lambda t: threading.Timer(0.2, setattr, (self, "cartao", (2, 1))).start()  # noqa: E731
+        with mock.patch.object(rapido, "voz", voz):
+            apertou, *_ = self.corrige("Ceftriaxona.", "NOTA: Bom\nFRASE: Certo.", ao_falar=passa)
+        self.assertEqual(apertou, ["mostrar"])
+        self.assertLess(time.monotonic() - inicio, 3)
+
     def test_o_que_chega_enquanto_o_botao_e_apertado_nao_responde_o_proximo_cartao(self):
         tarde = lambda botao: botao == "bom" and self.cerebro.add_utterance("por sete dias")  # noqa: E731
         apertou, falas, _ = self.corrige("Ceftriaxona e azitromicina.", ao_apertar=tarde)
         self.assertEqual(apertou, ["mostrar", "bom"])
-        self.assertIn('Isto chegou depois da nota: "por sete dias"', falas[0])
+        self.assertIn('Isto chegou depois da nota: "por sete dias"', falas[-1])
         rapido.cerebro = self.cerebro
         self.addCleanup(setattr, rapido, "cerebro", None)
         self.assertEqual(rapido.sobra(), "")
@@ -545,7 +568,7 @@ class Fluxo(unittest.TestCase):
         self.assertEqual(apertou, ["mostrar"])
         self.assertIn("Diga a nota", falas[0])
         apertou, falas, _ = self.corrige("Ceftriaxona.", lambda: setattr(self, "cartao", (2, 1)) or "NOTA: Bom")
-        self.assertEqual((apertou, falas), (["mostrar"], []), "a própria pessoa já deu a nota")
+        self.assertEqual((apertou, falas), (["mostrar"], ["Bom. "]), "a própria pessoa já deu a nota")
         apertou, _, saida = self.corrige("Ceftriaxona.", lambda: self.cerebro.killswitch.trigger("você mandou parar") or "NOTA: Bom")
         self.assertEqual(apertou, [], "parou antes de o cartão virar")
         self.assertIn("result: stopped", saida)

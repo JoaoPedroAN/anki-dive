@@ -222,7 +222,8 @@ class _Texto(HTMLParser):
             self.partes.append("\n")
         if tag in self.SEM_FIM:
             return
-        pula, lacuna = tag in ("style", "script") or bool(classes & self.PULA), "cloze" in classes
+        escondido = re.search(r"display:\s*none", a.get("style") or "", re.I)
+        pula, lacuna = tag in ("style", "script", "button") or bool(classes & self.PULA or escondido), "cloze" in classes
         self.pilha.append((tag, pula, lacuna))
         self.fora += pula
         self.na_lacuna += lacuna
@@ -246,8 +247,9 @@ class _Texto(HTMLParser):
                 self.lacunas[-1] += dados
 
 
-def texto(html: str, resposta: bool = False) -> str:
-    """O texto a ser lido. Na resposta de um cartão de lacunas, só as lacunas."""
+def texto(html: str, resposta: bool = False, frente: str = "") -> str:
+    """O texto a ser lido. Na resposta de um cartão de lacunas, só as lacunas. `frente`: a
+    pergunta, para não ler outra vez o que o verso repete dela sem marcar onde a resposta começa."""
     html = re.sub(r"\[(?:sound|anki:play)[^\]]*\]", " ", html)
     p = _Texto()
     p.feed(html)
@@ -256,8 +258,14 @@ def texto(html: str, resposta: bool = False) -> str:
         linhas = p.lacunas
     else:
         linhas = "".join(p.partes).split("\n")
-    linhas = [" ".join(li.split()) for li in linhas]
-    return "\n".join(li for li in linhas if li)
+    linhas = [limpa for li in linhas if (limpa := " ".join(li.split()))]
+    if resposta and frente and linhas and "(imagem)" in linhas[-1] and "\n".join(linhas) == texto(frente):
+        return "(imagem)"  # no verso só a imagem mudou
+    if resposta and frente:
+        for repetida in texto(frente).split("\n"):
+            if len(linhas) > 1 and linhas[0] == repetida:
+                del linhas[0]
+    return "\n".join(linhas)
 
 
 def dois_lados() -> tuple[tuple, str, str]:
@@ -267,7 +275,7 @@ def dois_lados() -> tuple[tuple, str, str]:
     info = d.get("cardInfo") or {}
     if d.get("advancing") or not info:
         return (), "", ""
-    return (info.get("cardId"), d.get("answered_count")), texto(info.get("question") or ""), texto(info.get("answer") or "", True)
+    return (info.get("cardId"), d.get("answered_count")), texto(info.get("question") or ""), texto(info.get("answer") or "", True, info.get("question") or "")
 
 
 def cartao(resposta: bool = False) -> tuple[tuple, str]:
@@ -276,5 +284,6 @@ def cartao(resposta: bool = False) -> tuple[tuple, str]:
     info = d.get("cardInfo") or {}
     if d.get("advancing") or not info:
         return (), ""
-    lido = texto(info.get("answer" if resposta else "question") or "", resposta)
+    frente = info.get("question") or ""
+    lido = texto(info.get("answer") or "", True, frente) if resposta else texto(frente)
     return (resposta, info.get("cardId"), d.get("answered_count")), lido

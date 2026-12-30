@@ -806,8 +806,30 @@ class SemIA(Escuta):
             self.assertNotIn("Resposta do próximo", self.disse)
             self.lado = ""
             self.voz.falando = True
-            self.assertEqual(rapido.novidade(visto, 1), ())
+            self.assertEqual(rapido.novidade(visto, 1), (*visto, "fora"))
             self.assertEqual(self.disse[-1], "parou")
+
+
+    def test_o_mesmo_cartao_nao_e_lido_de_novo_se_os_botoes_somem_por_um_instante(self):
+        cartoes = {False: ((False, 7, 0), "Qual a dose?"), True: ((True, 7, 0), "Um miligrama")}
+        with mock.patch.object(anki, "cartao", lambda resposta: cartoes[resposta]), mock.patch.object(rapido.time, "sleep"):
+            visto = ()
+            for lados in (["pergunta"], ["", "pergunta"], ["resposta"], [""] * 9, ["resposta"], ["pergunta"], ["resposta"]):
+                lados = iter(lados)
+                with mock.patch.object(rapido.tela_anki, "lado", lambda: next(lados, "")):  # noqa: B023
+                    visto = rapido.novidade(visto, 1)
+            self.assertEqual(self.disse, ["Qual a dose?", "Um miligrama"])
+            cartoes[False], self.lado = ((False, 8, 1), "Outra"), "pergunta"
+            rapido.novidade(visto, 1)
+        self.assertEqual(self.disse[-1], "Outra")
+
+    def test_o_cartao_novo_cala_a_fala_do_anterior(self):
+        fila = []
+        self.voz.diz = lambda t, depois=False: fila.append(depois) or True
+        self.voz.texto, self.voz.falando, self.lado = "Bom.", True, "pergunta"
+        with mock.patch.object(anki, "cartao", lambda resposta: ((False, 8, 1), "Outra")), mock.patch.object(rapido, "_dita", (None, "Bom.")):
+            rapido.novidade((True, 7, 0), 1)
+        self.assertEqual(fila, [False])
 
 
 class BotoesDoAnki(unittest.TestCase):
@@ -1031,6 +1053,13 @@ class FalaAlto(Escuta):
             rapido.para_a_ia("Errei.")  # isto o computador não disse: é a pessoa
             self.assertEqual(self.apertou, ["errei"])
 
+    def test_depois_que_o_cartao_passou_a_fala_dele_so_aparece_escrita(self):
+        rapido.em_voz_alta.set()
+        for passou in (False, True):
+            rapido.cerebro = NS(task="Ceftriaxona", cartao=(7, 0), _passou_do_cartao=lambda: passou)  # noqa: B023
+            self.assertEqual(self.ouvidas(f"Bom. Certo {passou}."), [] if passou else ["Bom. Certo False."])
+            self.assertEqual(self.avisos()[-1], ("resposta", f"Bom. Certo {passou}."))
+
     def test_a_pergunta_de_risco_tambem_e_dita(self):
         rapido.em_voz_alta.set()
         rapido.cerebro = NS(task="Mande mensagem", pergunta='clicar em "Enviar"', liberado=None, killswitch=rapido.safety.KillSwitch())
@@ -1110,6 +1139,19 @@ class AoLadoDoAnki(unittest.TestCase):
 
 
 class TextoDoCartao(unittest.TestCase):
+    def test_oclusao_o_verso_que_repete_a_frente_le_so_a_resposta(self):
+        """O modelo de oclusão não marca onde a resposta começa: a frente era lida outra vez, com o nome do botão dela."""
+        frente = '<div class="badge">Oclusão</div><div class="prompt-text">Qual a estrutura?<br>Dica: arco.</div><img src="a.png">'
+        verso = (frente.replace("a.png", "b.png") + '<div style="display: none;"><img src="c.png">Todas</div><button onclick="x">Mostrar todas</button>'
+                 '<div class="answer-box">Artéria subclávia</div><div class="extra-box">Extra</div>')  # fmt: skip
+        self.assertEqual(anki.texto(verso, True, frente), "Artéria subclávia")
+        self.assertEqual(anki.texto(frente + "<div>Dica: arco.</div>", True, frente), "Dica: arco.", "só o começo repetido sai")
+        self.assertEqual(anki.texto(frente, True, frente), "(imagem)", "a resposta é a própria imagem")
+        self.assertEqual(anki.texto("Tabela<br>A | [...]", True, "Tabela<br>A | [?]"), "A | [...]")
+        for ler in (lambda: anki.cartao(True)[1], lambda: anki.dois_lados()[2]):
+            with mock.patch.object(anki, "chama", lambda *a, **k: {"cardInfo": {"cardId": 1, "question": frente, "answer": verso}, "answered_count": 0}):
+                self.assertEqual(ler(), "Artéria subclávia")
+
     def test_so_o_que_interessa_ouvir(self):
         frente = ('<style>.a{color:red}</style><div class="badge x">Residência</div><div>Homem, 62 anos.</div>'
                   '<div class="prompt-text">Qual a <b>conduta</b>?</div><img src="a.png">[sound:a.mp3]')  # fmt: skip
