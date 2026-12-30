@@ -2,7 +2,11 @@
 import asyncio
 import builtins
 import contextlib
+import ctypes
+import gc
 import io
+import itertools
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +14,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import tkinter as tk
 import unittest
 import urllib.error
 import urllib.request
@@ -22,10 +27,14 @@ import win32crypt
 import teste_rapido  # as proibições de lá valem aqui: nada age no computador nem enxerga o Anki aberto  # noqa: F401
 import abrir
 import agentes
+import janelas
 import microfone
 import motores
 import ouvido
+import porta
 import rapido
+import visual
+from teste_visual import evento
 
 AQUI = Path(__file__).resolve().parent
 POWERSHELL = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
@@ -162,26 +171,34 @@ class Chave(EmPastaVazia):
 
 
 class Entrada(EmPastaVazia):
-    def abre(self, ja_aberto: bool = False, **rapido_) -> tuple[int, list]:
-        """`abrir.main` com um rapido.py de mentira. A trava de verdade é a do pop-up que a pessoa pode estar usando."""
-        avisos = []
+    def abre(self, *opcoes, ja_aberto: bool = False) -> tuple[int, list]:
+        """`abrir.main` sem janela. A trava de verdade é a do pop-up que a pessoa pode estar usando."""
+        feito = []
         windows = NS(WinDLL=lambda *a, **k: NS(CreateMutexW=lambda *a: 1), get_last_error=lambda: 183 if ja_aberto else 0,
-                     windll=NS(user32=NS(MessageBoxW=lambda *a: avisos.append(a[1]))))  # fmt: skip
-        with mock.patch.object(abrir, "ctypes", windows), mock.patch.dict(sys.modules, rapido=NS(**rapido_)), mock.patch.multiple(sys, stdout=None, stderr=None):
+                     windll=NS(user32=NS(MessageBoxW=lambda *a: feito.append("aviso"))))  # fmt: skip
+
+        def janela(real, pausado):
+            print("ação")
+            feito.append((real, pausado))
+            return NS(atende=lambda: feito.append("aparece"), raiz=NS(mainloop=lambda: feito.append("fica")), falhou=lambda: feito.append("falhou"))
+
+        rapido_ = NS(assume=lambda porta: feito.append("assume"))
+        with mock.patch.object(abrir, "ctypes", windows), mock.patch.dict(sys.modules, porta=NS(Porta=janela), rapido=rapido_), \
+             mock.patch.object(abrir, "numpy_em_uma_linha"), mock.patch.multiple(sys, stdout=None, stderr=None, argv=["abrir.pyw", *opcoes]):  # fmt: skip
             try:  # sem saída nenhuma, como o Windows abre um programa sem console
-                return abrir.main(), avisos
+                return abrir.main(), feito
             finally:
                 if sys.stdout:
                     sys.stdout.close()
 
-    def test_o_que_for_escrito_vai_para_o_registro(self):
-        self.abre(main=lambda: print("ação"))
-        self.assertEqual((self.pasta / "ultimo.log").read_text("utf-8"), "ação\n")
+    def test_mostra_a_janela_carrega_e_passa_adiante(self):
+        for opcoes, real_e_pausado in (((), (False, False)), (("--real",), (True, False)), (("--real", "--pausado"), (True, True))):
+            self.assertEqual(self.abre(*opcoes), (0, [real_e_pausado, "aparece", "assume", "fica"]))
+            self.assertEqual((self.pasta / "ultimo.log").read_text("utf-8"), "ação\n", "o que for escrito vai para o registro")
 
     def test_aberto_duas_vezes_avisa_e_nao_apaga_o_registro_do_primeiro(self):
         (self.pasta / "ultimo.log").write_text("o que o primeiro escreveu", "utf-8")
-        codigo, avisos = self.abre(ja_aberto=True, main=lambda: self.fail("abriu de novo"))
-        self.assertEqual((codigo, len(avisos)), (1, 1))
+        self.assertEqual(self.abre("--real", ja_aberto=True), (1, ["aviso"]))
         self.assertEqual((self.pasta / "ultimo.log").read_text("utf-8"), "o que o primeiro escreveu")
 
     def test_um_erro_ao_abrir_fica_no_registro(self):
@@ -190,7 +207,7 @@ class Entrada(EmPastaVazia):
         sem_a_trava = "import ctypes, runpy; ctypes.WinDLL = lambda *a, **k: type('', (), {'CreateMutexW': lambda *a: 1}); ctypes.get_last_error = lambda: 0; "
         with self.assertRaises(AssertionError):
             em_outro_python(sem_a_trava + "runpy.run_path('abrir.pyw', run_name='__main__')", self.pasta)
-        self.assertIn("No module named 'rapido'", (self.pasta / "ultimo.log").read_text("utf-8"))
+        self.assertIn("No module named 'porta'", (self.pasta / "ultimo.log").read_text("utf-8"))
 
     def test_o_numpy_nao_reserva_memoria_a_toa_e_ninguem_herda_o_aviso(self):
         """Eram 247 dos 374 MB do programa."""
@@ -227,6 +244,238 @@ class Entrada(EmPastaVazia):
         self.assertNotIn("__main__", (AQUI / "rapido.py").read_text("utf-8"))
         importam = [f.name for f in [*AQUI.glob("*.py"), *AQUI.glob("*.pyw")] if "import rapido" in f.read_text("utf-8") and not f.name.startswith("teste_")]
         self.assertEqual(importam, ["abrir.pyw"])
+
+
+class Carregando(EmPastaVazia):
+    """A janela que aparece antes do programa, e a passagem para ele. As janelas são de verdade, mas nunca aparecem."""
+
+    def setUp(self):
+        # O Tk só pode ser descartado pela linha de execução que o criou: aqui, agora, e não quando o coletor de lixo
+        # passar na linha do servidor de `Ponte`, que travaria. No programa a janela é uma só e nunca é descartada.
+        self.addCleanup(lambda: (self.fios.clear(), gc.collect()))
+        super().setUp()
+
+        def aparecer(janela, sim):
+            janela.aparece = sim
+
+        self.fios, self.no_anki = [], False
+        for troca in (mock.patch.object(visual.Janela, "aparecer", aparecer), mock.patch.object(visual.Camada, "aparecer", aparecer),
+                      mock.patch.object(visual.Camada, "desenha"), mock.patch.object(tk.Tk, "winfo_pointerxy", lambda raiz: (5, 5)),
+                      mock.patch.object(visual, "alcas", []), mock.patch.object(rapido, "AJUSTES", self.pasta / "ajustes.json"),
+                      mock.patch.object(porta, "anki_em_uso", lambda: self.no_anki), mock.patch.object(rapido.anki, "em_uso", lambda: self.no_anki),
+                      mock.patch.multiple(rapido, tamanho="regular", antes_do_anki="regular", lugares={}, rodizio=None, instala=mock.Mock()),
+                      mock.patch.object(rapido.voz, "abre", lambda: False), mock.patch.multiple(sys, stdout=sys.stdout, stderr=sys.stderr)):  # fmt: skip
+            troca.start()
+            self.addCleanup(troca.stop)
+        for e in (rapido.pausado, rapido.ligeiro, rapido.livre, rapido.trocou, microfone.calado):
+            e.clear()
+            self.addCleanup(e.clear)
+        while not rapido.avisos.empty():
+            rapido.avisos.get()
+
+    def ajustes(self, **a) -> None:
+        a = {"tamanho": "regular", "antes do anki": "regular", "lugares": {}} | {k.replace("_", " "): v for k, v in a.items()}
+        (self.pasta / "ajustes.json").write_text(json.dumps(a), "utf-8")
+
+    def abre(self, real: bool = True, pausado: bool = False) -> porta.Porta:
+        p = porta.Porta(real, pausado)
+        self.addCleanup(p.raiz.destroy)
+        p.atende()
+        return p
+
+    def assume(self, p: porta.Porta) -> rapido.Popup:
+        """O programa chegou. As linhas de execução dele ficam só anotadas: uma vigia o teclado, e outra liga o microfone."""
+        popups, monta = [], rapido.Popup.__init__
+        fio = lambda target, args=(), daemon=None: NS(start=lambda: self.fios.append((target, args)))  # noqa: E731
+        with mock.patch.object(rapido.threading, "Thread", fio), mock.patch.object(rapido.Popup, "__init__", lambda popup, *a: (popups.append(popup), monta(popup, *a))[1]):
+            rapido.assume(p)
+        return popups[0]
+
+    def visiveis(self, p) -> dict:
+        return {nome: w.lugar for nome, w in p.tela.prontas.items() if w.aparece}
+
+    # -------------------------------------------------------------- a janela
+    def test_a_janela_nao_espera_o_programa(self):
+        pesados = ("rapido", "motores", "freefall", "numpy", "asyncio", "comtypes", "httpx")
+        self.assertEqual(em_outro_python(f"import sys, porta; print([m for m in {pesados} if m in sys.modules])"), ["[]"])
+
+    def test_le_os_ajustes_como_o_programa(self):
+        casos = ["", "estragado", "[]", "{}"] + [json.dumps(a) for a in (
+            {"tamanho": "círculo", "antes do anki": "grande", "lugares": {"círculo": [900, 500], "grande": [1, 2, 3], "outra": [1, 2]}},
+            {"tamanho": "anki", "antes do anki": "círculo", "lugares": None}, {"tamanho": "anki", "antes do anki": "anki"}, {"tamanho": "enorme", "antes do anki": "regular"},
+            {"voz": "Thalita", "ler": True, "falar": True, "tamanho": "grande", "antes do anki": "regular", "lugares": {"regular": [30, 700]}})]  # fmt: skip
+        for caso in casos:
+            (self.pasta / "ajustes.json").write_text(caso, "utf-8")
+            rapido.tamanho = rapido.antes_do_anki = "regular"
+            rapido.lugares.clear()
+            with contextlib.suppress(AttributeError):  # "[]": o programa não abre, e o motivo vai para o registro
+                rapido.le_ajustes()
+            self.assertEqual(porta.le_ajustes(), (rapido.tamanho, rapido.antes_do_anki, rapido.lugares), caso)
+
+    def test_a_tela_e_a_mesma_do_programa(self):
+        for ponto in ((), (0, 0), (700, 400), (-5000, 300), (9000, 9000)):
+            self.assertEqual(porta.area_do_ponto(*ponto), janelas.area_do_ponto(*ponto), ponto)
+
+    def test_nao_toma_o_foco_nem_sai_nas_capturas(self):
+        for forma in list(visual.FORMAS)[:3]:
+            self.ajustes(tamanho=forma)
+            self.abre()
+        u32, captura = visual._u32, ctypes.c_ulong()
+        self.assertEqual(len(visual.alcas), 3)
+        for h in visual.alcas:
+            u32.GetWindowDisplayAffinity(ctypes.c_void_p(h), ctypes.byref(captura))
+            self.assertEqual((captura.value, u32.GetWindowLongW(h, -20) & 0x08000080), (0x11, 0x08000080))
+
+    def test_a_janela_e_atendida_entre_um_modulo_e_outro(self):
+        for nome, conteudo in (("um", "import dois"), ("dois", ""), ("tres", "import um, quatro"), ("quatro", "raise ImportError('quebrado')"), ("cinco", "")):
+            (self.pasta / f"{nome}.py").write_text(conteudo, "utf-8")
+        p = self.abre()
+        p.raiz.after(0, lambda: evento(p.tela.prontas["regular"].pausar))
+        desenhos, atende = [], p.atende
+
+        def conta():
+            __import__("cinco")  # o que o desenho importar não chama outro desenho
+            desenhos.append(threading.get_ident())
+            atende()
+
+        p.atende, antes = conta, list(sys.meta_path)
+        with mock.patch.object(sys, "path", [str(self.pasta), *sys.path]), mock.patch.dict(sys.modules), mock.patch.object(abrir.Atendendo, "PASSO_S", 0.0):
+            with self.assertRaises(ImportError), abrir.Atendendo(p):
+                fio = threading.Thread(target=__import__, args=("dois",))  # como o detector de fala: não é a linha do Tk
+                fio.start()
+                fio.join()
+                import tres  # noqa: F401
+        self.assertEqual((desenhos, sys.meta_path), ([threading.get_ident()] * 3, antes), "tres, um e quatro")
+        self.assertEqual((p.pausado, p.cena().estado), (True, "pausado"), "o clique valeu no meio dos imports")
+
+    def test_o_sinal_fica_parado_para_nao_atrasar_a_carga(self):
+        horas = itertools.count(100, 0.05)
+        with mock.patch.object(porta, "time", NS(monotonic=lambda: next(horas))):
+            p = self.abre()
+            self.assertEqual(len({p.tela.prontas["regular"].sinal["image"] for _ in range(40) if not p.atende()}), 1)
+
+    # ------------------------------------------------------------ a passagem
+    def test_o_programa_assume_a_mesma_janela_sem_mudar_nada_nela(self):
+        for forma, real in itertools.product(list(visual.FORMAS)[:3], (True, False)):
+            self.ajustes(tamanho=forma, lugares={forma: [600, 500]})
+            p = self.abre(real)
+            antes, janelas_, cena = self.visiveis(p) if forma != "círculo" else p.tela.onde, list(visual.alcas), p.cena()
+            popup = self.assume(p)
+            self.assertIs(popup.tela, p.tela)
+            self.assertEqual((self.visiveis(p) if forma != "círculo" else p.tela.onde, visual.alcas), (antes, janelas_), "nem outro lugar, nem janela nova")
+            self.assertEqual(popup.cena(), cena)
+            self.assertEqual(set(p.acoes), set(porta.ACOES))
+            self.assertEqual((rapido.real, popup.tela.lugares is rapido.lugares, popup.tela.area), (real, True, janelas.area_do_ponto))
+
+    def test_pausar_enquanto_carrega_deixa_o_programa_pausado(self):
+        for forma, antes in itertools.product(list(visual.FORMAS)[:3], (False, True)):  # com --pausado, já começa assim
+            rapido.pausado.clear()
+            self.ajustes(tamanho=forma)
+            p = self.abre(pausado=antes)
+            for vez in range(1 if not antes else 2):  # um toque pausa, e outro volta
+                self.assertEqual(p.cena().estado, "pausado" if p.pausado else "carregando")
+                w = p.tela.prontas[forma]
+                if forma == "círculo":
+                    evento(w, "<Button-1>", 900, 900)
+                    evento(w, "<ButtonRelease-1>", 900, 900)
+                else:
+                    evento(w.pausar)
+                p.mostra()
+            self.assertEqual((p.pausado, p.cena().estado, p.cena().titulo), (True, "pausado", "Pausado"))
+            popup = self.assume(p)
+            self.assertTrue(rapido.pausado.is_set())
+            self.assertEqual((popup.estado, popup.cena().titulo), ("pausado", "Pausado"), "nem por um instante parece que está ouvindo")
+            evento(p.tela.prontas["regular"].pausar) if forma == "regular" else None
+            self.assertEqual(rapido.pausado.is_set(), forma != "regular", "agora o botão é do programa")
+
+    def test_pausado_na_entrada_o_microfone_nunca_e_aberto(self):
+        self.assume(self.abre(pausado=True))
+        ciclo_, argumentos = next(f for f in self.fios if f[0] is rapido.ciclo)
+        ligou, voltou = [], threading.Event()
+        with mock.patch.multiple(motores, le_ordem=lambda: (["chatgpt:a"], []), prepara=lambda motor: None, comando_chatgpt=lambda: []), \
+             mock.patch.object(ouvido, "carrega"), mock.patch.object(microfone, "prepara"), mock.patch.object(microfone, "ouve", lambda: ligou.append(voltou.is_set())), \
+             mock.patch.object(rapido.cli, "main", lambda argv: (ligou.append(voltou.is_set()), sys.exit)[1]()):  # fmt: skip
+            fio = threading.Thread(target=ciclo_, args=argumentos, daemon=True)
+            fio.start()
+            fio.join(0.4)
+            self.assertEqual((fio.is_alive(), ligou), (True, []))
+            with mock.patch.object(rapido, "tenta", lambda acao: acao()):
+                voltou.set()
+                rapido.pausa(False)
+                fio.join(5)
+        self.assertEqual(ligou, [True, True], "só depois de a pessoa voltar")
+
+    def test_os_outros_cliques_sao_feitos_quando_o_programa_assume(self):
+        p, feito = self.abre(), []
+        w = p.tela.prontas["regular"]
+        evento(w.botoes["raio"])
+        evento(w.botoes["engrenagem"])
+        evento(w.botoes["tamanho"])
+        p.mostra()
+        self.assertIn("tamanhos", self.visiveis(p), "a escolha do tamanho já abre")
+        evento(p.tela.prontas["tamanhos"].linhas["grande"])
+        self.assertEqual((rapido.ligeiro.is_set(), rapido.tamanho), (False, "regular"))
+        with mock.patch.object(rapido.Ajustes, "consulta", lambda janela: feito.append(rapido.rodizio.atual)):
+            popup = self.assume(p)
+            popup.atualiza()
+            self.assertEqual((feito, len(p.pedidos)), ([], 3), "a engrenagem mostra as assinaturas: espera saber quais são")
+            rapido.rodizio = rapido.Rodizio(["chatgpt:a"], [])
+            popup.atualiza()
+        self.assertEqual((feito, p.pedidos, rapido.modo(), rapido.tamanho), (["chatgpt:a"], [], "rápido", "grande"))
+        self.assertEqual(set(self.visiveis(p)), {"grande"})
+
+    def test_puxar_enquanto_carrega_vale_e_fica_guardado(self):
+        self.ajustes(lugares={"regular": [600, 700], "grande": [5, 900]})
+        p = self.abre()
+        w = p.tela.prontas["regular"]
+        for qual, x, y in (("<Button-1>", 700, 690), ("<B1-Motion>", 720, 660), ("<ButtonRelease-1>", 720, 660)):
+            evento(w.titulo, qual, x, y)
+        p.mostra()
+        antes = w.lugar
+        popup = self.assume(p)
+        rapido.rodizio = rapido.Rodizio(["chatgpt:a"], [])
+        popup.atualiza()
+        self.assertEqual((w.lugar, rapido.lugares), (antes, {"regular": (620, 670), "grande": (5, 900)}))
+        self.assertEqual(json.loads((self.pasta / "ajustes.json").read_text("utf-8"))["lugares"], {"regular": [620, 670], "grande": [5, 900]})
+
+    def test_ao_lado_do_anki_a_janela_nao_muda_de_forma(self):
+        self.ajustes(tamanho="anki", antes_do_anki="círculo")
+        p = self.abre()
+        self.assertEqual([n for n, w in p.tela.prontas.items() if w.aparece], ["círculo"], "outro programa na frente")
+        self.no_anki = True
+        p = self.abre()
+        self.assertEqual(self.visiveis(p), {}, "o painel, só o programa sabe montar")
+        with mock.patch.object(rapido.janelas, "area_util", lambda h=0: (0, 0, 1920, 1032)):
+            self.assume(p)
+        self.assertEqual(set(self.visiveis(p)), {"anki"})
+
+    # ------------------------------------------------------------- os erros
+    def test_se_o_programa_nao_carrega_a_janela_diz(self):
+        for no_anki, defeito in itertools.product((False, True), (None, NS(assume=lambda porta: 1 / 0))):
+            self.ajustes(tamanho="anki")
+            self.no_anki = no_anki
+            p = self.abre()
+            windows = NS(WinDLL=lambda *a, **k: NS(CreateMutexW=lambda *a: 1), get_last_error=lambda: 0)
+            with mock.patch.object(abrir, "ctypes", windows), mock.patch.object(porta, "Porta", lambda *a: p), mock.patch.dict(sys.modules, rapido=defeito), \
+                 mock.patch.object(abrir, "numpy_em_uma_linha"), mock.patch.object(p.raiz, "mainloop"):  # fmt: skip
+                abrir.main()
+                sys.stdout.close()
+            self.assertRegex((self.pasta / "ultimo.log").read_text("utf-8"), "ModuleNotFoundError|ZeroDivisionError")
+            self.assertEqual((set(self.visiveis(p)), p.cena().estado), ({"regular"}, "erro"))
+            self.assertIn("ultimo.log", p.tela.prontas["regular"].dizer.get("1.0", "end"))
+
+    def test_fechar_enquanto_carrega(self):
+        horas = itertools.count(100, 0.3)
+        with mock.patch.object(porta, "time", NS(monotonic=lambda: next(horas))), mock.patch.object(tk.Tk, "winfo_pointerxy", lambda raiz: (900, 500)):
+            for forma, onde in (("regular", "regular"), ("círculo", "gaveta")):  # no círculo, o x está na gaveta, que o mouse abre
+                self.ajustes(tamanho=forma, lugares={"círculo": [900, 500]})
+                p = self.abre()
+                for _ in range(8):
+                    p.atende()
+                with mock.patch.object(os, "_exit") as sai:
+                    evento(p.tela.prontas[onde].botoes["fechar"])
+                sai.assert_called_once_with(0)
+                self.assertEqual(self.visiveis(p), {})
 
 
 if __name__ == "__main__":
