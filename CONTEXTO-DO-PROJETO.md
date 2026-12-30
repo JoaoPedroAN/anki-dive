@@ -70,7 +70,7 @@
 - Ignorar voz distante nos modos rápido e total.
 
 ## Ideia guardada, sem prova
-Transcrever a fala longa em partes sobrepostas, emendadas por uma palavra igual. Em falas de mais de 20 s, a espera no fim cairia de 2,74 para cerca de 1,5 s (simulado). O acerto ficou quase igual, mas a medida parou em 74 das 115 falas (contando dois-pontos como pontuação, 140 palavras erradas contra 136). O código e os testes estão no branch `rascunho-fala-longa`, que não deve ser juntado sem terminar essa medida. Se entrar, a pausa precisa chamar `ouvido.esquece()`.
+Transcrever a fala longa em partes sobrepostas, emendadas por uma palavra igual. Em falas de mais de 20 s, a espera no fim cairia de 2,74 para cerca de 1,5 s (simulado). O acerto ficou quase igual, mas a medida parou em 74 das 115 falas (contando dois-pontos como pontuação, 140 palavras erradas contra 136). O código e os testes estão no branch `rascunho-fala-longa`, que não deve ser juntado sem terminar essa medida. Falta também a pausa chamar `ouvido.esquece()`: o teste que cobra isso está no branch, e falha até lá.
 
 ## Instalar em outro computador
 1. Python 3.13 e `uv`. Nesta pasta: `uv venv --python 3.13` e `uv pip install -r dependencias.txt`.
