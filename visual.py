@@ -5,6 +5,7 @@ o que mostrar é rapido.py. Cada forma desenha a si mesma (barra.py, circulo.py,
 as peças de pintura.py e as cores de tema.py.
 """
 import ctypes
+import functools
 import math
 import time
 import tkinter as tk
@@ -285,15 +286,21 @@ class Tela:
         self.dica = nome if nome in SECUNDARIOS else ""
 
     def pronta(self, qual: str) -> Camada:
-        """A janela, criada na primeira vez em que é usada."""
+        """A janela, criada na primeira vez em que é usada. Só aí o arquivo dela é importado: a primeira tela não espera pelas outras."""
         if qual not in self.prontas:
-            import barra
-            import circulo
-            import painel
-            import tamanhos
+            if qual in ("círculo", "balão", "gaveta"):
+                import circulo
 
-            faz = {"círculo": circulo.Circulo, "balão": circulo.Balao, "gaveta": circulo.Gaveta, "tamanhos": tamanhos.Tamanhos, "anki": painel.PainelAnki}
-            self.prontas[qual] = faz[qual](self.raiz, self) if qual in faz else barra.Barra(self.raiz, self, barra.BARRAS[qual])
+                faz = {"círculo": circulo.Circulo, "balão": circulo.Balao, "gaveta": circulo.Gaveta}[qual]
+            elif qual == "tamanhos":
+                from tamanhos import Tamanhos as faz
+            elif qual == "anki":
+                from painel import PainelAnki as faz
+            else:
+                import barra
+
+                faz = functools.partial(barra.Barra, m=barra.BARRAS[qual])
+            self.prontas[qual] = faz(self.raiz, self)
         return self.prontas[qual]
 
     # ------------------------------------------------------- mudar de lugar
