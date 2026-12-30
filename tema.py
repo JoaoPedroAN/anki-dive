@@ -118,7 +118,7 @@ ESCURO = Tema(
     anel=("#62e0ab", "#2dba85"), halo="#2dba85", voz=("#53dea6", "#2dbd88"), na_voz="#0b2519", microfone="#d6dce6", mudo="#a3aab8",
     giro=("#4a8ffa", "#27405f"), espera=("#b6bdc9", "#3a414e"), ambar=("#f0bd5c", "#dd9a28"), fio_do_ambar="", placa="#d92d20",
     selo="#f9c74b", no_selo="#2e1c00", perigo="#a8344b", no_perigo="#ffffff", aro_do_perigo="#d4566d",
-    notas={"De novo": ("#ff9c92", 1), "Difícil": ("#f0a35b", 2), "Bom": ("#6fe08f", 3), "Fácil": ("#86c5ff", 4)}, barra_vazia="#454b58",
+    notas={"De novo": ("#ff9c92", 1), "Difícil": ("#f0a35b", 2), "Bom": ("#6fe08f", 3), "Fácil": ("#86c5ff", 4)}, barra_vazia="#686f7e",
     botao=Vidro("#2c303b", borda=(_BRANCO, 0.15, 0.10)), botao_no_vinho=Vidro("#4c2c37", borda=(_BRANCO, 0.13, 0.09)), botao_no_ambar=Vidro("#e0ac3a", borda=("#fff0c0", 0.55, 0.25)),
     voltar=Vidro("#f2f3f6"), no_voltar="#020710", realce=Vidro("#343a47", borda=(_BRANCO, 0.10, 0.06)), realce_no_vinho=Vidro("#5b3843", borda=(_BRANCO, 0.10, 0.06)),
     quadro_do_raio=Vidro("#f9c74b", borda=("#fff0c0", 0.5, 0.2)), quadro_do_cadeado=Vidro("#8f2f42", borda=(_BRANCO, 0.12, 0.08)),
