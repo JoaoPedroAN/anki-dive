@@ -29,9 +29,15 @@ CENAS = {
     "resposta": (RESPOSTA, 0, 0, ""), "pergunta": (PERGUNTA, 0, 0, ""), "fazendo": (FAZENDO, 0, 1, ""), "pausado": (PAUSADO, 0, 0, ""),
     "aviso": (replace(TOTAL, texto=AVISO), 0, 0, ""), "total": (TOTAL, 0, 0, ""),
     "carregando": (Cena("carregando", "Carregando..."), 0, 2, ""), "erro": (ERRO, 0, 0, ""), "rápido": (replace(OUVINDO, modo="rápido", fast=True, motor="ChatGPT Luna 6 · Fast", ajustes=True), 0, 0, ""),
-    "dica": (replace(OUVINDO, apoio="Usar o modo claro"), 0, 0, "tema"), "menu aberto": (replace(OUVINDO, escolhendo=True), 0, 0, ""), "ignorado": (replace(OUVINDO, texto="Ouvi “bom dia”", fim='Se for pedido, comece com "Freefall"'), 0, 0, ""),
+    "dica": (replace(OUVINDO, apoio=SECUNDARIOS["tema"]), 0, 0, "tema"), "menu aberto": (replace(OUVINDO, escolhendo=True), 0, 0, ""), "ignorado": (replace(OUVINDO, texto="Ouvi “bom dia”", fim='Se for pedido, comece com "Freefall"'), 0, 0, ""),
     "bom": (replace(RESPOSTA, nota="Bom", texto="Igual à resposta do cartão."), 0, 0, ""), "longa": (replace(RESPOSTA, texto=LONGA.strip()), 0, 0, ""), "pergunta no total": (replace(PERGUNTA, modo="total"), 0, 0, ""),
 }  # fmt: skip
+
+
+def cenas() -> dict:
+    """As de CENAS, com o nome do botão do tema como ele é no modo em uso."""
+    outro = "claro" if tema.atual is tema.ESCURO else "escuro"
+    return {nome: (replace(c, apoio=c.apoio.format(outro)), *resto) for nome, (c, *resto) in CENAS.items()}
 
 
 def inteira(q: pintura.Quadro, estado: str = "", modo: str = "", nivel: int = 0, giro: int = 0) -> Image.Image:
@@ -56,14 +62,14 @@ def empilha(imagens: list, folga: int = 6) -> Image.Image:
 def da_barra(qual: str) -> Image.Image:
     import barra
 
-    return empilha([inteira(barra.desenha(c, barra.BARRAS[qual], mouse), c.estado, c.modo, nivel, giro) for c, nivel, giro, mouse in CENAS.values()])
+    return empilha([inteira(barra.desenha(c, barra.BARRAS[qual], mouse), c.estado, c.modo, nivel, giro) for c, nivel, giro, mouse in cenas().values()])
 
 
 def do_circulo() -> Image.Image:
     import circulo
 
     linhas = []
-    for nome, (c, nivel, giro, mouse) in CENAS.items():
+    for nome, (c, nivel, giro, mouse) in cenas().items():
         folha = Image.new("RGBA", (720, 180))
         q = circulo.balao(c, ("direita", min(60, circulo.tamanho_do_balao(c)[1] - 26))) if c.texto else None
         if q:
