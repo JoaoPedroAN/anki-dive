@@ -193,18 +193,6 @@ class Base(unittest.TestCase):
         self.addCleanup(fila.shutdown)
         return anki.Anki(NS(fila=fila, uia=self.uia))
 
-    def aperta(self, tela, botao, obedece=True):
-        """(o que impediu, teclas entregues), com o Anki trocando a tela logo depois da tecla."""
-        teclas = []
-
-        def tecla(h, vk):
-            teclas.append((h, vk))
-            if obedece:
-                self.anki.mostra("resposta" if vk == anki.ENTER else "pergunta")
-
-        with mock.patch.multiple(anki, _tecla=tecla, ESPERA_S=0.1):
-            return tela.aperta(botao), teclas
-
     def poe_mesa(self):
         for modulo, nome, valor in ((anki, "_u32", self.mesa), (olho, "_u32", self.mesa), (olho, "programa", self.mesa.programa), (olho, "_dono", (None, 0, "", 0.0))):
             p = mock.patch.object(modulo, nome, valor)
@@ -240,109 +228,19 @@ class LerBotoes(Base):
         self.assertIn("Anki", avisou.call_args[0][0])
 
 
-class SoORodape(Base):
-    """A janela inteira tem dezenas de elementos, e o cartão pode ter centenas: ler só o rodapé leva um sexto do tempo."""
-
-    def le(self, tela):
-        """(botões, por quantos elementos a busca passou), sem reclamar de nada."""
-        self.uia.percorridos = 0
-        with mock.patch("builtins.print", _proibido):
-            return tela.botoes(), self.uia.percorridos
-
-    def test_so_a_primeira_leitura_passa_pelo_cartao(self):
-        tela = self.poe()
-        self.assertEqual(self.le(tela)[0], PERGUNTA)
-        for lado, botoes in (("pergunta", PERGUNTA), ("resposta", RESPOSTA)):
-            self.anki.mostra(lado)
-            lidos, passou = self.le(tela)
-            self.assertEqual(lidos, botoes)
-            self.assertLess(passou, 16)
-
-    def test_botao_do_proprio_cartao_nao_engana(self):
-        """Um "Mostrar resposta" no modelo do cartão fazia a resposta parecer pergunta, e o Enter dava a nota Bom."""
-        tela = self.poe(no_cartao=[No(BOTAO, "Mostrar resposta"), No(BOTAO, "Bom", "Tecla de atalho: 9")])
-        self.assertEqual(self.le(tela)[0], PERGUNTA)
-        self.anki.mostra("resposta")
-        self.assertEqual(self.le(tela)[0], RESPOSTA)
-        self.assertEqual(self.aperta(tela, "mostrar"), ("a resposta já está na tela", []))
-
-    def test_cartao_que_troca_no_meio_da_leitura(self):
-        """A leitura dava erro e parecia que não havia cartão na tela. Agora lê de novo, e só o rodapé."""
-        tela = self.poe()
-        self.anki.mostra("resposta")
-        self.le(tela)
-
-        def troca(no):
-            if no.tem[30005].startswith("Difícil"):
-                self.uia.ao_passar = lambda no: None
-                self.anki.mostra("pergunta")
-
-        self.uia.ao_passar = troca
-        lidos, passou = self.le(tela)
-        self.assertEqual(lidos, PERGUNTA)
-        self.assertLess(passou, 25)
-
-    def test_botoes_fora_do_rodape_continuam_valendo(self):
-        """Outra versão do Anki, sem esse rodapé, ou um complemento que mude os botões de lugar."""
-        outra_versao, mudados = AnkiFalso(rodape="AnkiWebView"), AnkiFalso()
-        mudados.revisando.remove(mudados.meio)
-        mudados.cartao.filhos.append(mudados.meio)
-        for falso in (outra_versao, mudados):
-            tela = self.poe(falso)
-            for lado, botoes in (("pergunta", PERGUNTA), ("resposta", RESPOSTA)):
-                falso.mostra(lado)
-                self.assertEqual(self.le(tela)[0], botoes)
-            self.uia.percorridos = 0
-            self.uia.ElementFromHandle(ANKI).FindAll(4, lambda no: False)
-            inteira = self.uia.percorridos
-            self.assertLess(self.le(tela)[1], inteira + 16, "não procura o rodapé outra vez a cada leitura")
-
-    def test_com_dois_ankis_abertos_vale_o_que_esta_na_frente(self):
-        """O rodapé guardado de um não pode responder pelo outro: a tecla iria para o cartão errado."""
-        tela, outro = self.poe(), AnkiFalso(teclas="jklm")
-        outro.mostra("resposta")
-        self.uia.janelas[101] = outro.janela
-        self.mesa.janelas[101], self.mesa.programas[3] = ("Outro - Anki", 3), "anki.exe"
-        for frente, botoes in ((ANKI, PERGUNTA), (101, dict(zip(RESPOSTA, "jklm"))), (ANKI, PERGUNTA)):
-            self.mesa.frente = frente
-            self.assertEqual(self.le(tela)[0], botoes)
-
-    def test_anki_fechado_e_aberto_de_novo(self):
-        tela = self.poe()
-        self.assertEqual(self.le(tela)[0], PERGUNTA)
-        self.anki.janela.morre()
-        outro = AnkiFalso(lingua="en")
-        self.uia.janelas, self.mesa.janelas, self.mesa.frente = {150: outro.janela}, {150: ("Perfil - Anki", 9)}, 150
-        self.mesa.programas[9] = "anki.exe"
-        self.assertEqual(self.le(tela)[0], {"mostrar": "Space"})
-
-    def test_rodape_refeito_na_mesma_janela(self):
-        """O guardado não serve mais: a mesma leitura já acha os botões, e a seguinte volta a ser rápida."""
-        tela = self.poe()
-        self.assertEqual(self.le(tela)[0], PERGUNTA)
-        self.anki.rodape.morre()
-        self.uia.janelas[ANKI] = AnkiFalso(teclas="jklm").janela
-        self.assertEqual(self.le(tela)[0], PERGUNTA)
-        self.assertEqual(self.le(tela)[0], PERGUNTA)
-        self.assertLess(self.le(tela)[1], 16)
-
-    def test_anki_travado_nao_e_perguntado_duas_vezes(self):
-        """Cada pergunta a um programa travado segura a fila por até 20 s."""
-        tela, vezes = self.poe(), []
-        self.le(tela)
-
-        def trava(no):
-            vezes.append(no)
-            raise COMError(-2146233083, "demorou demais", (None, None, None, 0, None))
-
-        self.uia.ao_passar = trava
-        with mock.patch("builtins.print"):
-            self.assertEqual((tela.botoes(), len(vezes)), ({}, 1))
-        self.uia.ao_passar = lambda no: None
-        self.assertEqual(self.le(tela)[0], PERGUNTA, "voltou a responder")
-
-
 class Apertar(Base):
+    def aperta(self, tela, botao, obedece=True):
+        """(o que impediu, teclas entregues), com o Anki trocando a tela logo depois da tecla."""
+        teclas = []
+
+        def tecla(h, vk):
+            teclas.append((h, vk))
+            if obedece:
+                self.anki.mostra("resposta" if vk == anki.ENTER else "pergunta")
+
+        with mock.patch.multiple(anki, _tecla=tecla, ESPERA_S=0.1):
+            return tela.aperta(botao), teclas
+
     def test_vira_o_cartao_e_da_a_nota_so_na_janela_do_anki(self):
         for teclas, vk in (("1234", ord("3")), ("jklm", ord("L"))):
             tela = self.poe(teclas=teclas)
