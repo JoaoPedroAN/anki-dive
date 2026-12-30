@@ -42,6 +42,33 @@ Como foi medido: `python benchmarks/mede.py antes 3`, no notebook em uso (i5-113
 - **O que custa:** a primeira foto de um pedido agora é tirada na hora. Na tela de verdade, 77 ms (mediana de 9; a primeira de todas, 354), enquanto a lista de botões é lida.
 - O que sobra na abertura são os módulos (o Python só carrega um por vez) e o modelo de voz.
 
+## Depois do desenho novo
+`python benchmarks/alterna.py PASTA_ANTES PASTA_DEPOIS 3 tudo antes-redesenho depois-redesenho`, em 30/12/2026 às 18h59, na tomada, com o navegador aberto. Comandos, notas e textos iguais nas duas.
+
+| Medida | antes-redesenho (3 vezes) | depois-redesenho (3 vezes) | Ganho |
+|---|---|---|---|
+| Abrir: até a janela aparecer, s | 0.75 (0.74 a 0.99) | 0.80 (0.59 a 0.82) | +6% (dentro da variação) |
+| Abrir: até ouvir, s | 2.88 (2.87 a 3.38) | 3.01 (2.83 a 3.16) | +4% (dentro da variação) |
+| Da fala ao comando feito, s | 0.290 (0.289 a 0.321) | 0.306 (0.289 a 0.402) | +6% (dentro da variação) |
+| Da fala ao comando, pior caso, s | 0.353 (0.353 a 0.419) | 0.417 (0.291 a 1.954) | +18% (dentro da variação) |
+| Cartão: da fala à pergunta para a IA, s | 0.965 (0.964 a 0.969) | 0.966 (0.964 a 0.970) | +0% (dentro da variação) |
+| Cartão: da fala até virar, s | 1.520 (1.519 a 1.520) | 1.528 (1.505 a 1.529) | +1% (dentro da variação) |
+| Cartão: da virada à nota, s | 2.017 (2.002 a 2.026) | 2.017 (2.011 a 2.018) | -0% (dentro da variação) |
+| Cartão: texto enviado à IA, bytes | 1498 (1498 a 1500) | 1498 (1498 a 1500) | sem diferença |
+| Transcrever uma fala curta, ms | 264 (202 a 269) | 215 (207 a 275) | -19% (dentro da variação) |
+| Transcrever uma fala longa, ms | 2007 (1754 a 2636) | 1999 (1743 a 3082) | -0% (dentro da variação) |
+| Processador ouvindo, regular, % de um núcleo | 3.6 (3.1 a 6.2) | 4.2 (3.1 a 5.2) | +14% (dentro da variação) |
+| Processador ouvindo, círculo, % de um núcleo | 5.2 (3.6 a 6.2) | 5.2 (2.6 a 5.7) | +0% (dentro da variação) |
+| Processador ouvindo, painel, % de um núcleo | 5.2 (4.7 a 5.7) | 5.7 (5.7 a 6.8) | +10% (dentro da variação) |
+| Processador na pausa, % de um núcleo | 0.5 (0.5 a 1.0) | 0.5 (0.5 a 2.1) | -0% (dentro da variação) |
+| Fotos da tela por segundo, só ouvindo | 0.0 (0.0 a 0.0) | 0.0 (0.0 a 0.0) | sem diferença |
+| Memória própria, MB | 111 (111 a 111) | 115 (115 a 116) | +4% |
+| Memória em uso, MB | 501 (500 a 501) | 509 (509 a 511) | +2% |
+| Módulos do Python abertos | 578 (578 a 578) | 582 (582 a 582) | +1% |
+
+- Tempos e processador ficaram dentro da variação. A memória própria subiu 4 MB, porque cada janela guarda a própria imagem, e há 4 módulos a mais, os arquivos novos.
+- Foi a terceira rodada. A primeira, às 18h01, não vale: a bateria estava no fim e o notebook hibernou logo depois (painel ouvindo: 7,3% para 10,4%). A segunda deu a janela em 0,82 s contra 0,74. Os arquivos das outras formas passaram então a ser importados só no uso, e 40 aberturas alternadas, em duas séries, não confirmaram piora: diferença mediana de +0,06 s na primeira, metade dela no arranque do Python, e de -0,02 s na segunda.
+
 ## O que foi feito (29/12/2026)
 Cada linha é um commit, com todos os testes passando nele. As medidas desta tabela são de uma mudança por vez, alternando a versão de antes e a de depois, com o computador ocupado por outros testes: valem pela comparação, não pelo número absoluto. A medida do programa inteiro, com o computador quieto, está em "Antes e depois".
 
