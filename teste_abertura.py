@@ -23,6 +23,8 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import win32crypt
+import win32gui
+import win32process
 
 import teste_rapido  # as proibições de lá valem aqui: nada age no computador nem enxerga o Anki aberto  # noqa: F401
 import abrir
@@ -238,6 +240,14 @@ class Entrada(EmPastaVazia):
         (self.pasta / "abrir.pyw").write_text("import sys; print(sys.argv[1:], sys.flags.utf8_mode, 'ação')", "utf-8")
         for opcoes, esperado in (([], "[] 1 ação"), (["-Real"], "['--real'] 1 ação"), (["-Real", "-Pausado"], "['--real', '--pausado'] 1 ação")):
             self.assertEqual(roda(*POWERSHELL, "-File", str(self.pasta / "falar.ps1"), *opcoes).strip(), esperado)
+
+    def test_a_janela_sabe_se_o_anki_esta_na_frente(self):
+        with mock.patch.object(win32gui, "GetForegroundWindow", lambda: 0):
+            self.assertFalse(porta.anki_em_uso(), "nada na frente")
+        with mock.patch.object(win32gui, "GetForegroundWindow", lambda: 7), mock.patch.object(win32process, "GetWindowThreadProcessId", lambda h: (1, os.getpid())):
+            self.assertFalse(porta.anki_em_uso(), "este Python")
+            with mock.patch.object(win32process, "GetModuleFileNameEx", lambda *a: "C:\\Programas\\Anki.exe"):
+                self.assertTrue(porta.anki_em_uso())
 
     def test_o_programa_nunca_e_carregado_duas_vezes(self):
         """Uma vez como programa e outra como módulo seriam dois pop-ups, cada um com a sua pausa."""
