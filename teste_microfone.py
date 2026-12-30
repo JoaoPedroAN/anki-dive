@@ -191,6 +191,29 @@ class Falas(unittest.TestCase):
             microfone.ouvinte.feed((np.ones(2 * JANELA) * 9000).astype(np.int16).tobytes(), emit_speech=False)
         self.assertEqual(microfone.ouvinte.quieto, antes + 2)
 
+    def test_voz_antes_de_a_pausa_se_completar_refaz_a_transcricao(self):
+        """Nos primeiros 0,2 s de silêncio, até uma janela só com voz pode ser o fim da palavra. Depois deles, é estalo."""
+        async def roda(estalo, faladas=20):
+            pedidas, o = [], microfone.ouvinte
+
+            async def transcribe(pcm, rate):
+                pedidas.append(o.quieto)
+                return "Bom."
+
+            o.fala, o.fortes, cedo = [(b"", 0.0)] * faladas, [0.0], microfone.Adianta(NS(transcribe=transcribe), RATE)
+            for o.quieto in range(1, 20):
+                o.com_voz = o.quieto == estalo
+                o.fala.append((b"", 0.0 if o.com_voz else None))
+                cedo.feed(b"", b"tudo")
+                for _ in range(5):
+                    await asyncio.sleep(0)
+            return pedidas
+
+        with mock.patch.object(microfone, "paciencia", lambda texto: 0.0):
+            self.assertEqual(asyncio.run(roda(5)), [microfone.CEDO, microfone.PAUSA])
+            self.assertEqual(asyncio.run(roda(10)), [microfone.CEDO])
+            self.assertEqual(asyncio.run(roda(10, microfone.CURTA)), [microfone.PAUSA], "fala maior que um comando não começa antes")
+
     def test_sei_quando_a_pessoa_ainda_esta_falando(self):
         """A nota de um cartão espera quem ainda fala, e também a fala que acabou de
         fechar e ainda não foi entendida."""
@@ -249,11 +272,16 @@ class Pausas(unittest.TestCase):
         `textos`: {texto: (duração a partir da qual o reconhecedor o escreve, segundos
         de paciência, segundo em que a transcrição fica pronta)}. `falhas`: quantas
         das primeiras vezes ele dá erro."""
-        agora, fins, self.pedidas = [0.0], [], []
+        agora, fins, self.pedidas, self.pediu, self.decidiu = [0.0], [], [], [], []
+
+        def paciencia(texto):
+            self.decidiu.append(microfone.ouvinte.quieto)
+            return textos[texto][1]
 
         async def transcribe(pcm, rate):
             dura = len(pcm) / 2 / RATE
             self.pedidas.append(dura)
+            self.pediu.append(microfone.ouvinte.quieto)
             if len(self.pedidas) <= falhas:
                 raise OSError("falhou")
             texto = [t for t, x in textos.items() if dura >= x[0]][-1]
@@ -275,7 +303,7 @@ class Pausas(unittest.TestCase):
             return f(*a)
 
         with mock.patch.multiple(voice, EnergyVAD=microfone._escuta, EarlyTranscriber=microfone.Adianta), \
-             mock.patch.object(microfone, "paciencia", lambda t: textos[t][1]), mock.patch.object(asyncio, "to_thread", aqui_mesmo), \
+             mock.patch.object(microfone, "paciencia", paciencia), mock.patch.object(asyncio, "to_thread", aqui_mesmo), \
              mock.patch.object(microfone.Ouvinte, "flush", self.sem_fim(microfone.Ouvinte.flush, len(sons))):  # fmt: skip
             for som in sons:
                 cano = voice.VoicePipeline(NS(transcribe=transcribe), None, partial_every_s=1e9, early=True)
@@ -309,6 +337,29 @@ class Pausas(unittest.TestCase):
             self.assertEqual(len(fins), esperado)
             self.assertTrue(0.15 < fins[0][0] - (1 + self.A) < 0.5 and fins[1][0] - fim < 0.5, fins)
 
+    def test_transcreve_com_01_s_de_silencio_e_so_decide_com_02(self):
+        """O modelo trabalha enquanto o silêncio se completa: o comando sai mais cedo sem a escuta ficar mais apressada."""
+        som, _ = self.resposta(0.9)
+        self.assertEqual(len(self.escuta([som], {"Mostrar resposta.": (0, 0.0)})), 2)
+        self.assertLess(max(self.pediu), microfone.PAUSA)
+        self.assertGreaterEqual(min(self.decidiu), microfone.PAUSA)
+
+    def test_respiro_de_015_s_nao_decide_e_a_parte_nova_e_ouvida(self):
+        som, _ = self.resposta(0.16)
+        (_, texto), = self.escuta([som], {"Bom": (0, 0.0), "Bom prognóstico": (self.A + 0.9, 0.0)})
+        self.assertEqual(texto, "Bom prognóstico")
+        self.assertEqual(len(self.decidiu), 1, "decidiu com menos de 0,2 s de silêncio")
+        self.assertGreaterEqual(self.decidiu[0], microfone.PAUSA)
+
+    def test_so_o_comando_inteiro_vale_com_o_fim_ainda_chegando(self):
+        """O resto é transcrito de novo com todo o silêncio do fim, como sempre foi: "Clica em enviar" virava "Clica em dia"."""
+        som = cena(1 + self.A + 2, (1, MOSTRAR))
+        self.escuta([som], {"Qualquer coisa": (0, 0.5)})
+        cedo, inteira = self.pedidas
+        self.assertLess(cedo, inteira)
+        (_, texto), = self.escuta([som], {"Clica em dia.": (0, 0.5), "Clica em enviar.": (inteira, 0.5)})
+        self.assertEqual((texto, self.pedidas), ("Clica em enviar.", [cedo, inteira]))
+
     def test_ruido_no_silencio_nao_prende_a_resposta(self):
         for meio in (-43, -60):
             som, fim = self.resposta(0.8, 6, meio)
@@ -331,7 +382,7 @@ class Pausas(unittest.TestCase):
 
     def test_sem_transcricao_a_fala_fecha_em_3_s(self):
         som, fim = self.resposta(0.7)
-        (quando, _), = self.escuta([som], {"Qualquer coisa": (0, 1.0)}, falhas=2)
+        (quando, _), = self.escuta([som], {"Qualquer coisa": (0, 1.0)}, falhas=3)  # as duas do começo e a da fala inteira
         self.assertTrue(2.9 < quando - fim < 3.4, quando - fim)
 
     def test_fala_que_ja_vinha_do_pedido_anterior_tambem_e_adiantada(self):

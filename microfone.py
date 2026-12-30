@@ -31,9 +31,9 @@ RATE, JANELA = 16_000, 512  # o Silero julga de 32 em 32 ms; os números abaixo 
 VOZ, SEGUE = 0.5, 0.35  # chance de ser voz para começar e para continuar uma fala
 INICIO, LIMITE = 3, 1250  # 0,1 s de voz abre; 40 s é o máximo
 ESPERA_S = 3.0  # silêncio que fecha a fala enquanto não se sabe o que foi dito; depois, `paciencia` diz
-# Quantas janelas de silêncio fazem transcrever: 0,2 s, e 0,45 s em fala de mais de 8 s. Em fala de até 4 s o modelo já
-# começa com 0,1 s, para o texto estar pronto quando os 0,2 s se completarem: é só aí que ele vale.
-CEDO, PAUSA, PAUSA_LONGA, CURTA, LONGA = 3, 7, 15, 125, 250
+# Quantas janelas de silêncio fazem transcrever: 0,2 s, e 0,45 s em fala de mais de 8 s. Em fala de até 2,5 s, o tamanho
+# de um comando, o modelo já começa com 0,1 s, para o texto estar pronto quando os 0,2 s se completarem.
+CEDO, PAUSA, PAUSA_LONGA, CURTA, LONGA = 3, 7, 14, 80, 250
 ANTES, DEPOIS = 7, 6  # o que vai junto antes da primeira e depois da última janela com voz
 FUNDO_DB = 20  # voz tão mais fraca que a da pessoa é conversa ao fundo
 ECO_DB = 8  # enquanto o computador lê em voz alta, o som fraco vale menos ainda: é o eco da leitura
@@ -165,7 +165,8 @@ class Adianta(EarlyTranscriber):
     uma resposta tem tempo de lembrar do resto."""
 
     pause_ms: int = 200  # sem o Silero, vale a conta do Freefall
-    _decidida: asyncio.Task | None = None  # a última transcrição que já valeu
+    _decidida: asyncio.Task | None = None  # a última transcrição que `_decide` julgou
+    _cedo: bool = False  # a transcrição de agora começou antes de a pausa se completar?
 
     def feed(self, chunk: bytes, audio) -> None:
         if ouvinte is None:
@@ -179,16 +180,21 @@ class Adianta(EarlyTranscriber):
         # Refazer uma transcrição longa a cada respiro atrasaria a última.
         parou = ouvinte.quieto >= (PAUSA_LONGA if tamanho > LONGA else PAUSA) or tamanho <= CURTA and ouvinte.mudas() >= CEDO
         if parou and not self._valid and (self._task is None or self._task.done()):
+            self._cedo = ouvinte.quieto < PAUSA
             self._start(audio() if callable(audio) else bytes(audio))
         if self._valid and self._decidida is not self._task and ouvinte.quieto >= PAUSA:
             self._decidida, self._decisao = self._task, asyncio.get_running_loop().create_task(self._decide(self._task))
 
     async def _decide(self, transcricao: asyncio.Task) -> None:
         await asyncio.wait({transcricao})
-        if transcricao.cancelled() or transcricao.exception():
-            return
-        segundos = await asyncio.to_thread(paciencia, voice.clean_transcript(transcricao.result()))
-        if self._task is transcricao and self._valid:  # não voltou a falar enquanto isso
+        falhou = transcricao.cancelled() or transcricao.exception()
+        segundos = ESPERA_S if falhou else await asyncio.to_thread(paciencia, voice.clean_transcript(transcricao.result()))
+        if self._task is not transcricao or not self._valid:
+            return  # voltou a falar enquanto isso
+        if self._cedo and segundos:
+            self._valid = False  # não é um comando inteiro: transcreve de novo, agora com todo o silêncio do fim
+            self.stats.discarded += 1
+        elif not falhou:
             ouvinte.espera = segundos
 
 
