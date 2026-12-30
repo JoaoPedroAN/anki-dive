@@ -4,7 +4,7 @@
 
 ## Estado
 - Instalado e em uso todos os dias, em um notebook com Windows 11, 8 GB de memória (costuma ter perto de 1 GB livre) e tela de 1920 x 1080.
-- 259 testes automáticos passando (152 + 45 + 28 + 6 + 28).
+- 330 testes automáticos passando (152 + 59 + 32 + 6 + 28 + 25 + 28).
 - Repositório privado no GitHub: `freefall-voz`. As cinco primeiras versões do histórico foram reconstruídas de cópias zip, porque o Git só entrou em 29/12/2026.
 
 ## Linha do tempo
@@ -17,6 +17,7 @@
 | 28/12 | espera das pausas, corretor de termos médicos, nota do cartão em uma ida à IA | respostas longas eram cortadas e a nota demorava |
 | 29/12 | Pausar a qualquer momento e engrenagem com 26 modelos | o programa ouvia conversas com outras pessoas e já agia |
 | 29/12 | quatro tamanhos (círculo, regular, grande e ao lado do Anki), falas em letra grande e em voz alta, desenho novo | queria o pop-up mais enxuto, e ler as falas com clareza durante a revisão |
+| 29/12 | otimização medida: janela em 0,65 s, comando em 0,26 s, tela fotografada só quando a IA vai olhar | queria o projeto mais veloz |
 
 ## Decisões da pessoa (não mudar sem perguntar)
 - Usar as assinaturas (ChatGPT, Claude, Antigravity), não API paga.
@@ -38,11 +39,16 @@
 - O desenho saiu de três propostas feitas por agentes com a pasta de pesquisa de design da pessoa. Nada de marca, imagem ou texto dessas referências entrou aqui.
 - O painel do Anki tem 720 pontos porque o Anki com 1200 não muda o desenho do cartão. A letra foi escolhida por medida: ver "Tamanhos" no LEIA-ME.
 - Claude em modo de tarefa usa pixels da captura de 1280; Gemini, uma grade de 0 a 1000.
+- A tela só começa a ser fotografada em `Cerebro._run`, quando um pedido vai para a IA. Quem ligar a captura antes disso traz de volta a foto de antes do pedido. Três testes vigiam isso.
+- O servidor das ferramentas do Claude e do Antigravity (`agentes.Ponte`) só é importado se um deles for usado.
+- A janela aparece antes de o programa carregar (`porta.py`) e é a mesma até o fim: `rapido.assume` fica com ela. Ela é atendida entre um módulo e outro que o Python importa, na mesma linha de execução: em outra, o Python teria de revezar as duas. `porta.py` repete três regras pequenas do programa, e os testes comparam as duas versões.
+- Os botões do Anki são lidos só no rodapé da janela dele (`BottomWebView`). Se uma versão nova mudar esse nome, volta sozinho para a leitura da janela inteira.
 
 ## Como mexer sem atrapalhar
 - O pop-up pode estar aberto e em uso. Não encerrar: trabalhar em outra cópia (`git worktree`), testar e só então trazer para esta pasta. A versão nova vale quando a pessoa fecha e abre.
 - Nunca sobrescrever `motor.txt`, `ajustes.json` nem `chave.dat`: são as escolhas dela.
-- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py` e `teste_visual.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos (uns 20 s).
+- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py`, `teste_visual.py`, `teste_anki.py` e `teste_abertura.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos, menos o da voz, que pede o processador só para ele (cerca de 1 minuto no total).
+- Velocidade: `python benchmarks/mede.py NOME 3` e depois `--compara antes NOME`, com o computador quieto e uma medida por vez. Mudança que fica dentro da variação não entra.
 - Teste nenhum pode ligar o microfone, clicar, digitar, abrir janela ou mexer no Anki de verdade. As travas estão no começo de cada arquivo de teste.
 - Ensaio com IA de verdade: tela e mouse falsos, frases e cartões inventados, `agentes.PASTA` em outra pasta (senão troca os arquivos do pop-up aberto) e uma assinatura por vez, porque em paralelo os tempos saem errados.
 - `ultimo.log` e `runs/` têm o que a pessoa falou: não copiar para o código, testes ou documentos.
@@ -54,6 +60,8 @@
 - Medir três assinaturas ao mesmo tempo deu tempos sem valor.
 - Versões mais novas de um modelo nem sempre são mais rápidas: medir antes de trocar o padrão.
 - O Tk refaz o estilo da janela quando a transparência muda, e apaga o "não tomar o foco". A ordem em `Janela.__init__` importa.
+- Medir com outros testes rodando ao mesmo tempo levou a uma conclusão errada (que o sinal girando atrasava a abertura). Conclusão, só da comparação alternada e com o computador quieto.
+- Nos testes, o Tk precisa ser descartado na linha de execução que o criou. O coletor de lixo o descartava em outra, e o processo caía.
 - Um Anki separado para ensaio só mostra o cartão se a revisão for pedida alguns segundos depois de ele abrir, e o perfil precisa ter cartões ainda não respondidos.
 
 ## Já oferecido, sem interesse (não oferecer de novo)
@@ -61,12 +69,12 @@
 - Um passo separado só para responder o cartão em voz alta.
 - Ignorar voz distante nos modos rápido e total.
 
-## Em andamento
-Otimização com a skill `otimizacao-cientifica` (pedido de 29/12/2026), em um branch próprio: medir antes, um ganho por commit, provar com pelo menos 3 medidas e rodar todos os testes a cada passo. Pista já vista: abrir importa 879 módulos em 2,7 s, e 1 s disso é `mcp.server`, puxado por `agentes.py`.
+## Ideia guardada, sem prova
+Transcrever a fala longa em partes sobrepostas, emendadas por uma palavra igual. Em falas de mais de 20 s, a espera no fim cairia de 2,74 para cerca de 1,5 s (simulado). O acerto ficou quase igual, mas a medida parou em 74 das 115 falas (contando dois-pontos como pontuação, 140 palavras erradas contra 136). O código e os testes estão no branch `rascunho-fala-longa`, que não deve ser juntado sem terminar essa medida. Se entrar, a pausa precisa chamar `ouvido.esquece()`.
 
 ## Instalar em outro computador
 1. Python 3.13 e `uv`. Nesta pasta: `uv venv --python 3.13` e `uv pip install -r dependencias.txt`.
 2. Modelo de voz e detector de fala: `ouvido.py` e `microfone.py` procuram os arquivos do BUA Dive em `%LOCALAPPDATA%\BUADive-Computer\voice-0.6`, conferem cada um e fazem o segundo nome em `.freefall\models`. Sem eles, vale o reconhecedor reserva, que se instala com `.venv\Scripts\freefall speech-model install parakeet:v3`.
 3. Os programas oficiais das assinaturas (Codex, Claude Code, Antigravity), já com o login feito.
 4. Para o Anki: o complemento AnkiMCP, na porta 3141.
-5. Atalho: `conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "...\falar.ps1" -Real`.
+5. Atalho, iniciando na pasta do programa: `conhost.exe --headless "...\.venv\Scripts\python.exe" -X utf8 "...\abrir.pyw" --real`. Sem `--real`, só mostra o que faria.

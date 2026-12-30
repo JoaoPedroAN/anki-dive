@@ -19,3 +19,50 @@ Como foi medido: `python benchmarks/mede.py antes 3`, no notebook em uso (i5-113
 - Cartões: as esperas (1 s de silêncio, 0,6 s antes de virar, 1 a 2 s com a resposta na tela) são escolhas de uso, não lentidão.
 - Resposta da IA (real, 29/12: mediana de 3,4 s por passo, 6,7 s no pior décimo) é da empresa. As etapas daqui somam 2 ms por comando.
 - Pausado: 0,5% de um núcleo.
+
+## Antes e depois
+`python benchmarks/alterna.py PASTA_ANTES PASTA_DEPOIS 3 tudo antes-alternado depois`, em 29/12/2026 às 22h55: 3 voltas de cada versão, alternadas, com o computador quieto. Mediana e faixa. Comandos (6 de 6), notas (3 de 3) e textos iguais nas duas.
+
+| Medida | Antes | Depois | Ganho |
+|---|---|---|---|
+| Do clique até a janela aparecer | 2,90 s (2,87 a 2,95) | 0,65 s (0,64 a 0,67) | 4,5 vezes menos |
+| Do clique até ouvir | 3,59 s (3,49 a 3,74) | 2,27 s (2,23 a 2,32) | 1,6 vez menos |
+| Da fala ao comando feito | 0,401 s (0,386 a 0,402) | 0,258 s (0,257 a 0,258) | 1,6 vez menos |
+| Da fala ao comando, pior caso | 0,449 s (0,448 a 0,481) | 0,290 s (0,258 a 0,290) | 1,6 vez menos |
+| Processador ouvindo, regular | 19,8% de um núcleo (18,7 a 20,3) | 3,6% (3,1 a 8,3) | 5,4 vezes menos |
+| Processador ouvindo, círculo | 18,2% (15,6 a 20,8) | 4,7% (4,2 a 5,7) | 3,9 vezes menos |
+| Processador ouvindo, painel do Anki | 21,9% (20,3 a 22,4) | 6,8% (5,7 a 7,3) | 3,2 vezes menos |
+| Fotos da tela por segundo, só ouvindo | 4 | 0 | |
+| Memória própria (reservada) | 373 MB (373 a 374) | 110 MB (110 a 111) | 3,4 vezes menos |
+| Memória em uso | 530 MB (530 a 531) | 501 MB (500 a 502) | 6% menos |
+| Módulos do Python abertos | 926 | 578 | 1,6 vez menos |
+
+- **Sem diferença:** cartões (0,96 s até perguntar à IA, 1,5 s até virar, 2,0 s da virada à nota), processador na pausa (0,5%), texto enviado à IA e tempo da transcrição em si (o código dela não mudou).
+- **Não houve ganho de 10 vezes.** O maior foi o do processador. Na tela de verdade ele deve ser maior do que aqui, porque a foto de mentira custa bem menos que os 103 ms da real; isso é conta, não medida.
+- **O que custa:** a primeira foto de um pedido agora é tirada na hora. Na tela de verdade, 77 ms (mediana de 9; a primeira de todas, 354), enquanto a lista de botões é lida.
+- O que sobra na abertura são os módulos (o Python só carrega um por vez) e o modelo de voz.
+
+## O que foi feito (29/12/2026)
+Cada linha é um commit, com todos os testes passando nele. As medidas desta tabela são de uma mudança por vez, alternando a versão de antes e a de depois, com o computador ocupado por outros testes: valem pela comparação, não pelo número absoluto. A medida do programa inteiro, com o computador quieto, está em "Antes e depois".
+
+| # | Mudança | Medida própria (mediana e faixa) |
+|---|---|---|
+| 1 | A tela só é fotografada quando um pedido vai para a IA | só ouvindo: 34,4% de um núcleo (24,2 a 49,6) para 7,0% (3,9 a 8,6); de 4 para 0 fotos por segundo |
+| 1 | Os botões da janela são lidos junto com a primeira foto | do pedido até a IA: 154 ms antes de tudo, 245 só com a mudança de cima, 161 com as duas |
+| 2 | A janela aparece antes de o programa carregar | janela: 3,21 s (3,06 a 4,50) para 1,29 (1,17 a 4,01); "Ouvindo" empata |
+| 3 | O servidor das ferramentas só é importado com o Claude ou o Antigravity | "Ouvindo": 5,74 s (4,39 a 7,81) para 4,74 (3,45 a 6,39) |
+| 4 | O atalho chama o programa sem passar pelo PowerShell | do clique ao Python: 0,53 s (0,48 a 0,63) para 0,11 (0,09 a 0,13) |
+| 6 | O numpy deixa de reservar memória para 8 linhas de execução | memória própria do import: 246 para 11 MB (reservada, não ocupada) |
+| 7 | Em fala de até 2,5 s, a transcrição começa com 0,1 s de silêncio | do fim da fala ao comando entendido: 0,46 s (0,37 a 0,57) para 0,33 (0,25 a 0,47). Ações certas em 300 falas: 263 para 264 |
+| 8 | O dono da janela é perguntado ao Windows uma vez, e não a cada olhada | 283 para 18 µs, 20 vezes por segundo |
+| 8 | Os botões do Anki são lidos só no rodapé da janela | leitura: 23,5 para 5,5 ms; apertar "bom": 132 para 95 ms |
+| 9 | O movimento do mouse não acorda o programa enquanto ele só ouve | com o mouse andando: 6,1% de um núcleo (5,5 a 9,0) para 1,8% (1,8 a 2,5) |
+
+## O que foi tentado e não entrou
+- **Fala longa transcrita em partes** (a espera no fim cairia de 2,74 para 1,17 s em falas de mais de 20 s): em 115 falas errou 211 palavras, contra 197 da fala inteira. Com as partes sobrepostas e emendadas por uma palavra igual, 145 contra 138 em 74 falas. Mais rápido e menos certo não serve.
+- **Modelo de voz carregado ao mesmo tempo que os módulos** (gargalo 5): "Ouvindo" foi de 4,20 para 4,47 s em 7 voltas. A leitura do arquivo e os imports disputam o mesmo computador.
+- **Detector de fala adiantado e carga em outra linha de execução:** pareceram piores, em poucas voltas. Indício, não prova.
+- **`pythonw` no atalho:** 0,04 s mais rápido, mas os comandos do Codex abririam janelas pretas.
+- **Mais ou menos linhas de execução na transcrição:** 4 continua o melhor número para falas curtas.
+- **Vigiar a troca do cartão depois da tecla:** uns 40 ms a menos em um fluxo de quase 2 s. Não paga a complexidade em volta do botão que dá a nota.
+- **Reaproveitar a conexão com o AnkiMCP:** 2 ms, e uma conexão que morre no meio poderia repetir o "desfazer".

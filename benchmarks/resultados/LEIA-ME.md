@@ -1,1 +1,1 @@
-Um arquivo por versão medida. Os textos são de gravações sintéticas (`teste_audio`), e nada aqui vem do uso da pessoa.
+Um arquivo por versão medida. `antes.json` é a primeira medição, da tarde de 29/12/2026, com o computador em uso; `antes-alternado.json` e `depois.json` são da mesma noite, alternadas e com o computador quieto, e valem para a comparação. Os textos são de gravações sintéticas (`teste_audio`), e nada aqui vem do uso da pessoa.

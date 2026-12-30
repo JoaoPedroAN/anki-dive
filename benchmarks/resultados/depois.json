@@ -1,0 +1,197 @@
+[
+ {
+  "janela": 0.6378214359283447,
+  "ouvindo": 2.323638677597046,
+  "comando": 0.2575520000009419,
+  "comando_pior": 0.28961139999955776,
+  "perguntou": 0.9694899500009342,
+  "virou": 1.5282426000012492,
+  "nota": 2.016939299999649,
+  "bytes": 1498,
+  "curta": 175.9552999992593,
+  "longa": 1572.3760500004573,
+  "cpu_regular": 3.1246837820033386,
+  "cpu_circulo": 4.1662860069982575,
+  "cpu_painel": 5.728093985600472,
+  "cpu_pausado": 0.5207847441168043,
+  "fotos": 0.0,
+  "privada": 111.398912,
+  "uso": 501.772288,
+  "modulos": 578,
+  "certo": {
+   "comandos": "6/6",
+   "cartoes": "3/3",
+   "idas_a_ia": 2,
+   "palavras": 29,
+   "palavras_longa": 17,
+   "textos": [
+    "Clica em Bom.",
+    "desfazer",
+    "Difícil.",
+    "Clique em \"Array\".",
+    "Clicar em Array.",
+    "De novo.",
+    "Marca errei.",
+    "Mostrar resposta.",
+    "Brasil",
+    "Clica em \"Imagar\".",
+    "Diferia.",
+    "eletrocardiograma",
+    "Eu observo.",
+    "Do mundo.",
+    "Tudo",
+    "Então..."
+   ]
+  },
+  "partes": [
+   {
+    "python": 0.2643892765045166,
+    "ouvindo": 2.3317925930023193,
+    "entende": 2.3335771560668945,
+    "janela": 0.6216928958892822
+   },
+   {
+    "python": 0.3137695789337158,
+    "ouvindo": 2.2244749069213867,
+    "entende": 2.226353168487549,
+    "janela": 0.6980714797973633
+   },
+   {
+    "python": 0.26441097259521484,
+    "ouvindo": 2.322155714035034,
+    "entende": 2.323638677597046,
+    "janela": 0.6378214359283447
+   }
+  ]
+ },
+ {
+  "janela": 0.6468210220336914,
+  "ouvindo": 2.2261366844177246,
+  "comando": 0.25745494999864604,
+  "comando_pior": 0.28991379999933997,
+  "perguntou": 0.9644921500002965,
+  "virou": 1.5057273999991594,
+  "nota": 2.0089293000019097,
+  "bytes": 1498,
+  "curta": 173.47334999976738,
+  "longa": 1558.8133000001108,
+  "cpu_regular": 8.332821698075605,
+  "cpu_circulo": 4.686254549750335,
+  "cpu_painel": 7.288996950051754,
+  "cpu_pausado": 1.0415615036735293,
+  "fotos": 0.0,
+  "privada": 109.883392,
+  "uso": 500.297728,
+  "modulos": 578,
+  "certo": {
+   "comandos": "6/6",
+   "cartoes": "3/3",
+   "idas_a_ia": 2,
+   "palavras": 29,
+   "palavras_longa": 17,
+   "textos": [
+    "Clica em Bom.",
+    "desfazer",
+    "Difícil.",
+    "Clique em \"Array\".",
+    "Clicar em Array.",
+    "De novo.",
+    "Marca errei.",
+    "Mostrar resposta.",
+    "Brasil",
+    "Clica em \"Imagar\".",
+    "Diferia.",
+    "eletrocardiograma",
+    "Eu observo.",
+    "Do mundo.",
+    "Tudo",
+    "Então..."
+   ]
+  },
+  "partes": [
+   {
+    "python": 0.28504061698913574,
+    "ouvindo": 2.4479358196258545,
+    "entende": 2.4503695964813232,
+    "janela": 0.7088027000427246
+   },
+   {
+    "python": 0.2804269790649414,
+    "ouvindo": 2.2241435050964355,
+    "entende": 2.2261366844177246,
+    "janela": 0.6468210220336914
+   },
+   {
+    "python": 0.2065589427947998,
+    "ouvindo": 2.1217939853668213,
+    "entende": 2.1246070861816406,
+    "janela": 0.5707159042358398
+   }
+  ]
+ },
+ {
+  "janela": 0.667579174041748,
+  "ouvindo": 2.2740843296051025,
+  "comando": 0.2577950499980943,
+  "comando_pior": 0.2582816999965871,
+  "perguntou": 0.9652076000002126,
+  "virou": 1.5052001000003656,
+  "nota": 2.003329200000735,
+  "bytes": 1498,
+  "curta": 182.19445000067935,
+  "longa": 1731.6343000020424,
+  "cpu_regular": 3.6451348040034963,
+  "cpu_circulo": 5.727782261696273,
+  "cpu_painel": 6.77051060566682,
+  "cpu_pausado": 0.0,
+  "fotos": 0.0,
+  "privada": 110.268416,
+  "uso": 500.658176,
+  "modulos": 578,
+  "certo": {
+   "comandos": "6/6",
+   "cartoes": "3/3",
+   "idas_a_ia": 2,
+   "palavras": 29,
+   "palavras_longa": 17,
+   "textos": [
+    "Clica em Bom.",
+    "desfazer",
+    "Difícil.",
+    "Clique em \"Array\".",
+    "Clicar em Array.",
+    "De novo.",
+    "Marca errei.",
+    "Mostrar resposta.",
+    "Brasil",
+    "Clica em \"Imagar\".",
+    "Diferia.",
+    "eletrocardiograma",
+    "Eu observo.",
+    "Do mundo.",
+    "Tudo",
+    "Então..."
+   ]
+  },
+  "partes": [
+   {
+    "python": 0.35933756828308105,
+    "ouvindo": 3.0978684425354004,
+    "entende": 3.099519968032837,
+    "janela": 0.9450488090515137
+   },
+   {
+    "python": 0.21752524375915527,
+    "ouvindo": 2.165555477142334,
+    "entende": 2.1674654483795166,
+    "janela": 0.609041690826416
+   },
+   {
+    "python": 0.2580857276916504,
+    "ouvindo": 2.272364377975464,
+    "entende": 2.2740843296051025,
+    "janela": 0.667579174041748
+   }
+  ]
+ }
+]

@@ -4,7 +4,7 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 
 ## Uso
 - Atalhos na Área de Trabalho: "Freefall Voz (REAL)" age de verdade; "Freefall Voz (simulado)" só mostra o que faria.
-- O pop-up abre ouvindo. ✕ fecha.
+- A janela aparece em menos de 1 s, com "Carregando...", e já dá para pausar ou fechar. O pop-up começa a ouvir sozinho em 2 a 3 s. ✕ fecha.
 - **Pausar** (botão na barra) vale a qualquer momento: ouvindo, depois de falar, no meio de uma tarefa, com uma pergunta na tela ou durante a leitura. Desliga o microfone, para o que estiver sendo feito em até 1 s e esquece o que foi dito, porque podia ser conversa com outra pessoa. **Voltar** retoma.
 - Toque curto no Ctrl, sozinho (serve o esquerdo ou o direito): também pausa e retoma, menos em dois casos. Numa pergunta, autoriza; durante a leitura, cala. Ctrl+C, Ctrl+clique e zoom não contam.
 - Pausar por voz: "pausa a escuta", "para de ouvir", "desliga o microfone" ou "Freefall, pausa". Voltar, só pelo botão ou pelo Ctrl, porque o microfone está desligado. "Pausa" sozinho não vale: pode ser a resposta de um cartão.
@@ -40,7 +40,7 @@ Clique nas setas, abra a engrenagem ou diga "modo círculo", "tamanho regular", 
 - O que continua nela, por não ser trava: Esc duas vezes, "para", ✕, o limite de 15 minutos por tarefa e a ordem à IA de não obedecer a textos da tela. A janela de administrador do Windows não aceita clique de programa nenhum.
 - **Fast do ChatGPT** é outra chave, na engrenagem ou por voz ("liga o Fast", "desliga o Fast"). Responde antes e gasta mais do plano. Começa desligado em toda abertura e nenhum modo mexe nele (decisão de 28/12/2026; antes o modo rápido ligava sozinho).
 
-## O que é feito sem IA (0,45 s depois do fim da fala, medido em 28/12/2026)
+## O que é feito sem IA (0,26 s depois do fim da fala, medido em 29/12/2026)
 | Diga | Faz |
 |---|---|
 | "mostrar resposta", "errei" ou "de novo", "difícil", "fácil", "clica em bom", "desfazer" | Anki. O botão se chama "De novo". "Bom" sozinho só vale no modo rápido, porque é vício de fala |
@@ -108,7 +108,7 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 ## Microfone
 - Vale o que estiver como padrão no Windows. Se um for ligado ou desligado com o pop-up aberto, ele troca em cerca de 2 s e avisa ("Agora ouço por: ..."). Na pausa, o microfone é desligado de verdade.
 - Quem separa fala de ruído é o Silero (rede neural de 2 MB, licença MIT, dos arquivos do BUA Dive). Roda neste computador. Se o arquivo faltar, volta o detector do Freefall, que olha só o volume.
-- **Quanto silêncio encerra a fala** (`paciencia` em `rapido.py`): a transcrição já começa em 0,2 s de pausa, e o que foi dito decide. Comando inteiro, "para" ou "pronto": na hora. Conversa ou resposta completa: 0,5 s. Pedido ou resposta: 1 s (e o cartão espera mais 0,6 s para virar). Frase parada no meio: 3 s. As pausas reais da pessoa, medidas em 28/12/2026: quase todas de 0,7 a 0,9 s, uma de 1,5 e uma de 2,3 s.
+- **Quanto silêncio encerra a fala** (`paciencia` em `rapido.py`): a transcrição já começa em 0,2 s de pausa (0,1 s em fala de até 2,5 s, o tamanho de um comando), e o que foi dito decide. Nada é decidido antes dos 0,2 s. Comando inteiro, "para" ou "pronto": na hora, e por isso uma pausa de 0,3 s depois dele já basta para o programa agir. Conversa ou resposta completa: 0,5 s. Pedido ou resposta: 1 s (e o cartão espera mais 0,6 s para virar). Frase parada no meio: 3 s. As pausas reais da pessoa, medidas em 28/12/2026: quase todas de 0,7 a 0,9 s, uma de 1,5 e uma de 2,3 s.
 - **Lark A1** (medido em 28/12/2026): o Windows usa o volume dele em 100%, que são +30 dB. O som chegava a 11 vezes o teto e o ruído passava por fala. Em 25 s de som real, o detector antigo fez uma gravação só, de 20 s; o novo separou 10 falas. O pop-up abaixa o som sozinho e não mexe no volume do Windows, então outros programas (WhatsApp, Zoom) continuam recebendo o som alto.
 - Botão do Lark A1: um toque liga ou desliga o filtro de ruído; dois toques deixam mudo (cópia do manual em https://manuals.plus/asin/B0F3D55D5R; não testado aqui).
 - Limite: outra pessoa falando quase na mesma altura se mistura ao comando. Voz ao fundo bem mais fraca (testado com 28 dB) não estica nem entra no comando, mas sozinha ainda pode ser ouvida como fala.
@@ -132,6 +132,7 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 ## Privacidade
 - A voz é transcrita no computador, e a decisão "é um pedido?" também é local (`juizo.py`).
 - Na correção de cartões vão só os textos: a pergunta, a resposta certa, o que foi dito e os combinados.
+- A tela só é fotografada depois que um pedido vai para a IA. Só ouvindo, em comando feito aqui e na nota de um cartão, não há foto nenhuma.
 - Nos outros pedidos com IA, vão para a empresa da assinatura em uso a tela inteira, os nomes dos botões da janela e a memória da sessão. No modo rápido e na permissão total, conversa perto do microfone também pode ir.
 - Com a leitura ligada, o texto do cartão vai para a Microsoft; com as falas ligadas (ou no botão "Ouvir"), o texto da fala. As duas começam desligadas.
 - O Antigravity guarda no computador cada conversa com as imagens da tela. Para ver e apagar: `agy conversations list` e `agy conversations clean ID`.
@@ -142,9 +143,25 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - Claude roda sem ferramentas próprias. O Antigravity lê arquivos sem pedir; se tentar qualquer coisa além das duas ferramentas e das próprias imagens, a tarefa para na hora (`permitida` em `agentes.py`).
 - A nota por ferramenta do complemento do Anki (`gui_answer_card`) continua desligada: não é necessária.
 
+## Velocidade (medida em 29/12/2026)
+| | Antes | Agora |
+|---|---|---|
+| Do clique no atalho até a janela aparecer | 2,9 s | 0,65 s |
+| Do clique até começar a ouvir | 3,6 s | 2,3 s |
+| Do fim da fala ao comando feito | 0,40 s | 0,26 s |
+| Processador, só ouvindo | 20% de um núcleo | 4% |
+| Fotos da tela, só ouvindo | 4 por segundo | nenhuma |
+| Memória reservada | 373 MB | 110 MB |
+| Memória ocupada | 530 MB | 501 MB |
+
+- Medianas de 3 voltas de cada versão, alternadas, com o computador quieto e microfone, tela, IA e Anki de mentira. Os comandos, as notas e os textos saíram iguais nas duas. Faixas, tentativas que não entraram e como repetir: `benchmarks/BOTTLENECKS.md`.
+- Não mudou: o tempo dos cartões, em que as esperas são de propósito, nem a resposta da IA (no uso real, 3,4 s por passo), que é da empresa.
+
 ## Arquivos
+- `abrir.pyw` é a entrada, que o atalho chama; `porta.py` mostra a janela "Carregando..." enquanto o resto carrega; `falar.ps1` abre o mesmo programa por um terminal.
 - `rapido.py` programa principal; `visual.py` desenho e janelas do pop-up; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `microfone.py` abre o microfone e separa as falas; `ouvido.py` transforma a fala em texto; `avalia.py` corrige os cartões; `termos.py` e `termos.txt` consertam a grafia dos termos; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo e lista de modelos; `modelos.py` nomes, ordem e quanto cada modelo pensa (`modelos.json` é a última lista).
 - `motores.py` ligação com o Freefall; `agentes.py` Claude e Antigravity; `juizo.py` regras locais; `olho.py` leitura do Windows; `confianca.py` só roda programa que ninguém mais pode trocar.
+- `benchmarks/` mede o programa inteiro sempre do mesmo jeito (`python benchmarks/mede.py NOME 3`, com o Python do `.venv`), em uma área de trabalho invisível, com microfone, tela, IA e Anki de mentira. Os números e o que foi tentado estão em `benchmarks/BOTTLENECKS.md`.
 - `tecla.txt` (opcional) troca a tecla: Ctrl direito, Insert, Pause, Scroll Lock ou Menu. Sem ele, vale qualquer Ctrl, porque o notebook da pessoa só tem o esquerdo. `ultimo.log`: registro da última sessão, com o que foi ouvido e por que foi aceito ou recusado.
 - Todas as versões estão no Git (repositório privado `freefall-voz` no GitHub). Decisões, cuidados e pendências para quem for continuar: `CONTEXTO-DO-PROJETO.md`.
 - Para voltar atrás sem o Git: fechar o pop-up, apagar `motor.txt` (a versão antiga não entende os níveis) e extrair `versao-anterior-29-12-antes-da-engrenagem.zip` por cima desta pasta. `versao-anterior-28-12-antes-da-paciencia.zip` é a de antes de esperar as pausas, do corretor de termos e da correção em uma ida. `versao-anterior-28-12-antes-do-microfone.zip` é a de antes do detector de fala novo. `versao-anterior-28-12.zip` é a de antes do motor de voz novo e da permissão total. `versao-anterior-27-12.zip` é a de antes do modo rápido e do Anki.
@@ -173,17 +190,20 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - Trocar de assinatura no meio de uma tarefa que falhava devolvia para a que tinha acabado de ser largada.
 - As falas da IA saíam em letra de 12 pontos, menos da metade do que se lê com conforto.
 - Nas janelas novas, ajustar a transparência apagava o "não tomar o foco": clicar no pop-up tiraria o Anki da frente (visto no teste, antes de entrar em uso).
+- Um botão "Mostrar resposta" dentro do próprio cartão fazia a resposta parecer pergunta: pedir "mostrar resposta" daria a nota "Bom". Agora só valem os botões de baixo da janela do Anki.
+- Com o Claude ou o Antigravity, se a tela não desse imagem (bloqueada, por exemplo), a pausa demorava até 5 s, e o programa deles ficava aberto.
+- Um erro ao abrir sumia sem aviso nenhum. Agora a janela diz que não abriu e que o motivo está em `ultimo.log`.
 
 ## Testes
-- `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`), `teste_microfone.py` (detector de fala real, sem abrir microfone) e `teste_visual.py` (janelas de verdade, que nunca aparecem na tela).
-- São 259 testes (152 + 45 + 6 + 28 + 28). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
-- Oito comandos no ruído imitado do Lark A1, pelo pop-up inteiro: 0,45 s da fala à ação, pior caso 0,52 s.
+- `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`), `teste_microfone.py` (detector de fala real, sem abrir microfone), `teste_visual.py` (janelas de verdade, que nunca aparecem na tela), `teste_anki.py` (botões do Anki, com um Anki de mentira) e `teste_abertura.py` (a abertura, a passagem da janela e a chave do Gemini, sempre inventada).
+- São 330 testes (152 + 59 + 6 + 32 + 28 + 25 + 28). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
+- Oito comandos no ruído imitado do Lark A1, pelo pop-up inteiro: 0,45 s da fala à ação, pior caso 0,52 s (28/12/2026, antes da otimização; não repetido depois dela).
 - Revisão de cartões inteira em tempo real, com a regra dita por voz, leitura simulada e ChatGPT Terra: 3 de 3 na última rodada, com respostas começando antes de a leitura acabar. Com Claude Haiku, sem leitura: 3 de 4. A que falhou foi o modelo de voz, que escreveu hipo onde foi dito hiper.
 - Feito também na tela de verdade, com janelas de teste: clicar, ditar, rolar, minimizar, trazer, fechar, trocar de aba e autorizar com o Ctrl (apertado por programa). E com as três IAs de verdade em uma tela falsa do Anki: regra por voz, comparação e nota.
 - Comandos novos falados por cinco vozes sintéticas: 94% viraram a ação certa sem ruído e 83% com ruído de sala. É um número otimista, porque as frases foram ajustadas com essas mesmas gravações.
 - Com as IAs de verdade, tela e mouse falsos (29/12/2026): os 26 modelos da lista clicaram em um desenho sem nome, com erro de até 7 pixels, e a pausa no meio da tarefa parou de 0,25 a 0,95 s depois nas três assinaturas. O Luna (6 e 5.6) às vezes clica de novo quando a tela quase não muda; a versão anterior também fazia isso.
 - Os quatro tamanhos com cliques de verdade, em uma área de trabalho invisível: Pausar, menu de tamanhos e engrenagem funcionaram, e o clique da IA passou através da janela. O painel foi testado ao lado de um Anki separado, com cartões inventados: o Anki abriu lugar, os botões dele continuaram legíveis para o programa e ele voltou exatamente como estava.
-- Não testado: os quatro tamanhos, a pausa e a engrenagem com a voz da pessoa e no uso real, um segundo monitor, a escala do Windows diferente de 100%, o nível "extra" em cada modelo, a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
+- Não testado: o atalho novo com o microfone, uma assinatura e o Anki de verdade, a chave verdadeira do Gemini na entrada nova, os quatro tamanhos, a pausa e a engrenagem com a voz da pessoa e no uso real, um segundo monitor, a escala do Windows diferente de 100%, o nível "extra" em cada modelo, a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
 
 ## Remover
 Apagar esta pasta, a pasta `.freefall` do usuário (onde estão os modelos de voz) e os atalhos. O BUA Dive não é afetado.
