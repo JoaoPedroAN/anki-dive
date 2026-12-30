@@ -35,8 +35,9 @@ import motores
 import ouvido
 import porta
 import rapido
+import tema
 import visual
-from teste_visual import evento
+from teste_visual import clica, evento, sem_tela
 
 AQUI = Path(__file__).resolve().parent
 POWERSHELL = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
@@ -265,13 +266,10 @@ class Carregando(EmPastaVazia):
         self.addCleanup(lambda: (self.fios.clear(), gc.collect()))
         super().setUp()
 
-        def aparecer(janela, sim):
-            janela.aparece = sim
-
+        self.addCleanup(tema.usa, "escuro")
         self.fios, self.no_anki = [], False
-        for troca in (mock.patch.object(visual.Janela, "aparecer", aparecer), mock.patch.object(visual.Camada, "aparecer", aparecer),
-                      mock.patch.object(visual.Camada, "desenha"), mock.patch.object(tk.Tk, "winfo_pointerxy", lambda raiz: (5, 5)),
-                      mock.patch.object(visual, "alcas", []), mock.patch.object(rapido, "AJUSTES", self.pasta / "ajustes.json"),
+        for troca in (mock.patch.object(visual.Camada, "na_tela", sem_tela), mock.patch.object(tk.Tk, "winfo_pointerxy", lambda raiz: (5, 5)),
+                      mock.patch.multiple(visual, alcas=[], sombras=[]), mock.patch.object(rapido, "AJUSTES", self.pasta / "ajustes.json"),
                       mock.patch.object(porta, "anki_em_uso", lambda: self.no_anki), mock.patch.object(rapido.anki, "em_uso", lambda: self.no_anki),
                       mock.patch.multiple(rapido, tamanho="regular", antes_do_anki="regular", lugares={}, rodizio=None, instala=mock.Mock()),
                       mock.patch.object(rapido.voz, "abre", lambda: False), mock.patch.multiple(sys, stdout=sys.stdout, stderr=sys.stderr)):  # fmt: skip
@@ -322,6 +320,28 @@ class Carregando(EmPastaVazia):
                 rapido.le_ajustes()
             self.assertEqual(porta.le_ajustes(), (rapido.tamanho, rapido.antes_do_anki, rapido.lugares), caso)
 
+    def test_nasce_no_tema_gravado(self):
+        """Quem nunca escolheu, ou tem um nome estranho no arquivo, fica no escuro."""
+        for gravado, certo in (("claro", "claro"), ("escuro", "escuro"), (None, "escuro"), ("azul", "escuro"), (3, "escuro"), (["claro"], "escuro")):
+            tema.usa("claro" if certo == "escuro" else "escuro")
+            self.ajustes(**{"tema": gravado} if gravado is not None else {})
+            self.assertEqual(self.abre().tela.prontas["regular"].vista[0], certo, gravado)
+
+    def test_trocar_o_tema_enquanto_carrega_vale_na_hora_e_fica_gravado(self):
+        for estado in ("carregando", "pausado"):
+            self.ajustes(tema="escuro")
+            p = self.abre(pausado=estado == "pausado")
+            w = p.tela.prontas["regular"]
+            clica(w, "tema")
+            self.assertEqual((p.cena().estado, w.vista[0], w.quadro.vidros["corpo"]), (estado, "claro", tema.CLARO.regular))
+            popup = self.assume(p)
+            self.assertIs(tema.atual, tema.CLARO, "o programa, ao ler os ajustes, não desfaz o clique")
+            rapido.rodizio = rapido.Rodizio(["chatgpt:a"], [])
+            popup.atualiza()
+            self.assertEqual((w.vista[0], json.loads((self.pasta / "ajustes.json").read_text("utf-8"))["tema"]), ("claro", "claro"))
+            rapido.rodizio = None
+            rapido.pausado.clear()
+
     def test_a_tela_e_a_mesma_do_programa(self):
         for ponto in ((), (0, 0), (700, 400), (-5000, 300), (9000, 9000)):
             self.assertEqual(porta.area_do_ponto(*ponto), janelas.area_do_ponto(*ponto), ponto)
@@ -340,7 +360,7 @@ class Carregando(EmPastaVazia):
         for nome, conteudo in (("um", "import dois"), ("dois", ""), ("tres", "import um, quatro"), ("quatro", "raise ImportError('quebrado')"), ("cinco", "")):
             (self.pasta / f"{nome}.py").write_text(conteudo, "utf-8")
         p = self.abre()
-        p.raiz.after(0, lambda: evento(p.tela.prontas["regular"].pausar))
+        p.raiz.after(0, lambda: clica(p.tela.prontas["regular"], "pausar"))
         desenhos, atende = [], p.atende
 
         def conta():
@@ -362,7 +382,7 @@ class Carregando(EmPastaVazia):
         horas = itertools.count(100, 0.05)
         with mock.patch.object(porta, "time", NS(monotonic=lambda: next(horas))):
             p = self.abre()
-            self.assertEqual(len({p.tela.prontas["regular"].sinal["image"] for _ in range(40) if not p.atende()}), 1)
+            self.assertEqual(len({p.tela.prontas["regular"].sinal for _ in range(40) if not p.atende()}), 1)
 
     # ------------------------------------------------------------ a passagem
     def test_o_programa_assume_a_mesma_janela_sem_mudar_nada_nela(self):
@@ -389,13 +409,13 @@ class Carregando(EmPastaVazia):
                     evento(w, "<Button-1>", 900, 900)
                     evento(w, "<ButtonRelease-1>", 900, 900)
                 else:
-                    evento(w.pausar)
+                    clica(w, "pausar")
                 p.mostra()
             self.assertEqual((p.pausado, p.cena().estado, p.cena().titulo), (True, "pausado", "Pausado"))
             popup = self.assume(p)
             self.assertTrue(rapido.pausado.is_set())
             self.assertEqual((popup.estado, popup.cena().titulo), ("pausado", "Pausado"), "nem por um instante parece que está ouvindo")
-            evento(p.tela.prontas["regular"].pausar) if forma == "regular" else None
+            clica(p.tela.prontas["regular"], "pausar") if forma == "regular" else None
             self.assertEqual(rapido.pausado.is_set(), forma != "regular", "agora o botão é do programa")
 
     def test_pausado_na_entrada_o_microfone_nunca_e_aberto(self):
@@ -418,12 +438,12 @@ class Carregando(EmPastaVazia):
     def test_os_outros_cliques_sao_feitos_quando_o_programa_assume(self):
         p, feito = self.abre(), []
         w = p.tela.prontas["regular"]
-        evento(w.botoes["raio"])
-        evento(w.botoes["engrenagem"])
-        evento(w.botoes["tamanho"])
+        clica(w, "raio")
+        clica(w, "engrenagem")
+        clica(w, "tamanho")
         p.mostra()
         self.assertIn("tamanhos", self.visiveis(p), "a escolha do tamanho já abre")
-        evento(p.tela.prontas["tamanhos"].linhas["grande"])
+        clica(p.tela.prontas["tamanhos"], "grande")
         self.assertEqual((rapido.ligeiro.is_set(), rapido.tamanho), (False, "regular"))
         with mock.patch.object(rapido.Ajustes, "consulta", lambda janela: feito.append(rapido.rodizio.atual)):
             popup = self.assume(p)
@@ -439,7 +459,7 @@ class Carregando(EmPastaVazia):
         p = self.abre()
         w = p.tela.prontas["regular"]
         for qual, x, y in (("<Button-1>", 700, 690), ("<B1-Motion>", 720, 660), ("<ButtonRelease-1>", 720, 660)):
-            evento(w.titulo, qual, x, y)
+            evento(w, qual, x, y)
         p.mostra()
         antes = w.lugar
         popup = self.assume(p)
@@ -472,7 +492,7 @@ class Carregando(EmPastaVazia):
                 sys.stdout.close()
             self.assertRegex((self.pasta / "ultimo.log").read_text("utf-8"), "ModuleNotFoundError|ZeroDivisionError")
             self.assertEqual((set(self.visiveis(p)), p.cena().estado), ({"regular"}, "erro"))
-            self.assertIn("ultimo.log", p.tela.prontas["regular"].dizer.get("1.0", "end"))
+            self.assertIn("ultimo.log", p.tela.prontas["regular"].quadro.lido())
 
     def test_fechar_enquanto_carrega(self):
         horas = itertools.count(100, 0.3)
@@ -483,7 +503,7 @@ class Carregando(EmPastaVazia):
                 for _ in range(8):
                     p.atende()
                 with mock.patch.object(os, "_exit") as sai:
-                    evento(p.tela.prontas[onde].botoes["fechar"])
+                    clica(p.tela.prontas[onde], "fechar")
                 sai.assert_called_once_with(0)
                 self.assertEqual(self.visiveis(p), {})
 

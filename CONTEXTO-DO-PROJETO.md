@@ -1,10 +1,10 @@
 # Contexto do projeto
 
-> Para quem for continuar, pessoa ou IA. O que o programa faz e como usar está em `LEIA-ME.md`; aqui ficam o caminho até aqui, as decisões e os cuidados. Atualizado em 29/12/2026.
+> Para quem for continuar, pessoa ou IA. O que o programa faz e como usar está em `LEIA-ME.md`; aqui ficam o caminho até aqui, as decisões e os cuidados. Atualizado em 30/12/2026.
 
 ## Estado
 - Instalado e em uso todos os dias, em um notebook com Windows 11, 8 GB de memória (costuma ter perto de 1 GB livre) e tela de 1920 x 1080.
-- 336 testes automáticos passando (156 + 61 + 32 + 6 + 28 + 25 + 28).
+- 352 testes automáticos passando (156 + 61 + 32 + 6 + 38 + 25 + 30 + 4).
 - Repositório privado no GitHub: `freefall-voz`. As cinco primeiras versões do histórico foram reconstruídas de cópias zip, porque o Git só entrou em 29/12/2026.
 
 ## Linha do tempo
@@ -19,6 +19,7 @@
 | 29/12 | quatro tamanhos (círculo, regular, grande e ao lado do Anki), falas em letra grande e em voz alta, desenho novo | queria o pop-up mais enxuto, e ler as falas com clareza durante a revisão |
 | 29/12 | otimização medida: janela em 0,65 s, comando em 0,26 s, tela fotografada só quando a IA vai olhar | queria o projeto mais veloz |
 | 30/12 | leitura: a fala do cartão sai antes da nota, e a oclusão lê só a resposta | a fala saía em cima do cartão seguinte, e os de oclusão repetiam a pergunta |
+| 30/12 | desenho novo, com modo claro e escuro | reimaginou as telas e quis trocar de modo por um ícone |
 
 ## Decisões da pessoa (não mudar sem perguntar)
 - Usar as assinaturas (ChatGPT, Claude, Antigravity), não API paga.
@@ -30,14 +31,20 @@
 - Fala ignorada precisa dizer no pop-up o que faltou.
 - Nenhuma forma do pop-up pode ficar sem o Pausar, e nenhum estado novo pode deixá-lo sem efeito.
 - As falas em voz alta são uma opção, desligada de fábrica.
+- O desenho é o das cinco telas que a pessoa reimaginou, guardadas em `design/`, fora do Git. Elas foram geradas por IA e se contradizem em alguns pontos.
+- O modo claro e o escuro trocam por um ícone, ao alcance em todas as formas. A escolha fica gravada; quem nunca escolheu fica no escuro.
 
 ## Decisões técnicas
 - O código do Freefall em `.venv` nunca é editado: as trocas são feitas na memória (`instala()` em `rapido.py`, `motores.py` e `microfone.py`). Se ele for atualizado, rodar todos os testes.
 - Claude e Antigravity conduzem a tarefa pelo programa oficial, com duas ferramentas locais. Nenhum login ou token é lido ou copiado.
 - Pedido simples não passa por IA (`atalhos.py`, `comandos.py`). Na dúvida, vai para a IA.
-- As janelas do pop-up nunca tomam o foco, não aparecem nas capturas de tela e só deixam o clique passar nos 0,3 s em volta de cada clique da IA. Todas entram em `visual.alcas`; janela nova que não entrar fica no caminho da IA.
-- `visual.py` não conhece o programa: recebe uma `Cena` (o que mostrar) e chama as ações que lhe deram. Quem monta a cena é `Popup.cena`, em `rapido.py`.
-- O desenho saiu de três propostas feitas por agentes com a pasta de pesquisa de design da pessoa. Nada de marca, imagem ou texto dessas referências entrou aqui.
+- As janelas do pop-up nunca tomam o foco, não aparecem nas capturas de tela e só deixam o clique passar nos 0,3 s em volta de cada clique da IA. O corpo de cada uma entra em `visual.alcas`, e a sombra, em `visual.sombras`; janela nova que não entrar em uma das duas fica no caminho da IA.
+- `visual.py` não conhece o programa: recebe uma `Cena` (o que mostrar) e chama as ações que lhe deram. Quem monta a cena é `Popup.cena`, em `rapido.py`. Cada forma se desenha no próprio arquivo (`barra.py`, `circulo.py`, `painel.py`, `tamanhos.py`, `ajustes.py`), com as peças de `pintura.py`.
+- O desenho de 29/12 saiu de três propostas feitas por agentes com a pasta de pesquisa de design da pessoa; o de 30/12, das telas dela. Nada de marca, imagem ou texto dessas referências entrou aqui.
+- Cor só em `tema.py`, e sempre nos dois modos. Quem desenha lê `tema.atual` na hora e nunca guarda a cor: é por isso que a troca vale em todas as janelas. `porta.py` aplica o modo gravado, e `rapido.le_ajustes` não o lê de novo, para não desfazer um clique feito durante a carga.
+- Cada janela é uma imagem só: formas do PIL, letras do Windows (GDI). Só ouvindo, nada é redesenhado; com a voz entrando, troca-se apenas o quadradinho do sinal. Um teste vigia isso, porque é o que mantém o processador livre.
+- A sombra é outra janela, atrás do corpo, que o clique sempre atravessa. Na mesma janela, o clique na sombra caía no pop-up.
+- Onde as telas da pessoa se contradiziam, valeu o significado que o programa já tinha: disco verde cheio só com a voz entrando, cadeado aberto só na permissão total, quatro barrinhas para as notas. Os tons que não alcançavam o contraste mínimo mudaram o menos possível.
 - O painel do Anki tem 720 pontos porque o Anki com 1200 não muda o desenho do cartão. A letra foi escolhida por medida: ver "Tamanhos" no LEIA-ME.
 - Claude em modo de tarefa usa pixels da captura de 1280; Gemini, uma grade de 0 a 1000.
 - A tela só começa a ser fotografada em `Cerebro._run`, quando um pedido vai para a IA. Quem ligar a captura antes disso traz de volta a foto de antes do pedido. Três testes vigiam isso.
@@ -48,8 +55,9 @@
 ## Como mexer sem atrapalhar
 - O pop-up pode estar aberto e em uso. Não encerrar: trabalhar em outra cópia (`git worktree`), testar e só então trazer para esta pasta. A versão nova vale quando a pessoa fecha e abre.
 - Nunca sobrescrever `motor.txt`, `ajustes.json` nem `chave.dat`: são as escolhas dela.
-- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py`, `teste_visual.py`, `teste_anki.py` e `teste_abertura.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos, menos o da voz, que pede o processador só para ele (cerca de 1 minuto no total).
+- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py`, `teste_visual.py`, `teste_anki.py`, `teste_abertura.py` e `teste_tema.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos, menos o da voz, que pede o processador só para ele (cerca de 1 minuto no total).
 - Velocidade: `python benchmarks/mede.py NOME 3` e depois `--compara antes NOME`, com o computador quieto e uma medida por vez. Mudança que fica dentro da variação não entra.
+- Desenho: as janelas não saem em captura de tela. `python pranchas.py PASTA design` grava todas em PNG, nos dois modos, ao lado das imagens de referência.
 - Teste nenhum pode ligar o microfone, clicar, digitar, abrir janela ou mexer no Anki de verdade. As travas estão no começo de cada arquivo de teste.
 - Ensaio com IA de verdade: tela e mouse falsos, frases e cartões inventados, `agentes.PASTA` em outra pasta (senão troca os arquivos do pop-up aberto) e uma assinatura por vez, porque em paralelo os tempos saem errados.
 - `ultimo.log` e `runs/` têm o que a pessoa falou: não copiar para o código, testes ou documentos.
@@ -60,10 +68,12 @@
 - Um teste abriu o Chrome de verdade, e dois ensaios ligaram o microfone por alguns segundos. Daí as travas.
 - Medir três assinaturas ao mesmo tempo deu tempos sem valor.
 - Versões mais novas de um modelo nem sempre são mais rápidas: medir antes de trocar o padrão.
-- O Tk refaz o estilo da janela quando a transparência muda, e apaga o "não tomar o foco". A ordem em `Janela.__init__` importa.
+- O Tk refaz o estilo da janela quando a transparência muda, e apaga o "não tomar o foco". As janelas de hoje não usam `-alpha`: a transparência é a de cada ponto da imagem.
 - Medir com outros testes rodando ao mesmo tempo levou a uma conclusão errada (que o sinal girando atrasava a abertura). Conclusão, só da comparação alternada e com o computador quieto.
 - Nos testes, o Tk precisa ser descartado na linha de execução que o criou. O coletor de lixo o descartava em outra, e o processo caía.
 - Um Anki separado para ensaio só mostra o cartão se a revisão for pedida alguns segundos depois de ele abrir, e o perfil precisa ter cartões ainda não respondidos.
+- A família `Segoe UI Variable Display Semib` não troca de fonte para um símbolo que não tem, e ele sai como caixinha. `pintura._familia` cuida disso.
+- `teste_motores.py` falha em uma área de trabalho invisível, porque lá o Windows não informa o lugar do mouse. Rodar na normal.
 
 ## Já oferecido, sem interesse (não oferecer de novo)
 - Baixar o modelo de voz maior (Cohere Transcribe 2, 1,4 GB). Está pesquisado em `LEIA-ME.md`.

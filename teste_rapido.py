@@ -30,6 +30,7 @@ import leitor
 import microfone
 import modelos
 import motores
+import pintura
 import rapido
 import termos
 import uso
@@ -1333,7 +1334,7 @@ class Popup(unittest.TestCase):
         p.recebe("ouvi", "Ceftriaxona com azitromicina por sete dias e depois reavaliar com radiografia")
         c = p.cena()
         self.assertEqual((c.titulo, c.texto, c.do_fim), (rapido.CONTINUE, "", True))
-        cortado = visual.encurta(c.apoio, len, 40, c.do_fim)
+        cortado = pintura.encurta(c.apoio, len, 40, c.do_fim)
         self.assertTrue(cortado.startswith("...") and cortado.endswith("com radiografia”"), cortado)
         self.assertGreater(p.recado_ate, rapido.time.monotonic())
         p.recebe("fazendo", "Ceftriaxona")

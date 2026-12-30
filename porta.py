@@ -12,18 +12,20 @@ import traceback
 
 import win32api
 
+import tema
 import visual
 
-ACOES = ("pausar", "raio", "cadeado", "engrenagem", "fechar", "forma", "guardar", "dispensar", "ouvir", "sempre")
+ACOES = ("pausar", "raio", "cadeado", "engrenagem", "tema", "fechar", "forma", "guardar", "dispensar", "ouvir", "sempre")
 
 
 def le_ajustes() -> tuple[str, str, dict]:
     """O tamanho escolhido, o de antes do painel do Anki e onde a pessoa deixou cada um.
-    As regras são as de `rapido.le_ajustes`."""
+    As regras são as de `rapido.le_ajustes`. O tema já passa a valer: quem nunca escolheu fica no escuro."""
     formas = list(visual.FORMAS)
     try:
         with open("ajustes.json", encoding="utf-8") as f:
             a = json.load(f)
+        tema.usa(a.get("tema"))
         tamanho, antes = a.get("tamanho"), a.get("antes do anki")
         if tamanho not in formas or antes not in formas[:3]:
             tamanho = antes = "regular"
@@ -52,7 +54,7 @@ def anki_em_uso() -> bool:
 class Porta:
     def __init__(self, real: bool, pausado: bool):
         self.real, self.pausado, self.erro = real, pausado, ""
-        self.acoes, self.pedidos = {"pausar": self.pausa, "fechar": self.fecha}, []  # os outros cliques esperam o programa
+        self.acoes, self.pedidos = {"pausar": self.pausa, "fechar": self.fecha, "tema": self.muda_tema}, []  # os outros cliques esperam o programa
         self.raiz = tk.Tk()
         self.raiz.withdraw()
         self.raiz.title("Freefall")
@@ -66,6 +68,11 @@ class Porta:
 
     def pausa(self) -> None:
         self.pausado = not self.pausado
+        self.mostra()
+
+    def muda_tema(self) -> None:
+        tema.troca()
+        self.pedidos.append(("guardar", ()))  # só o programa sabe gravar as escolhas
         self.mostra()
 
     def fecha(self) -> None:

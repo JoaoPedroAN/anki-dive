@@ -31,6 +31,7 @@ from freefall.audio.utterance import is_stop
 from freefall.audio.voice import VoicePipeline
 from freefall.config import split_spec
 
+import ajustes
 import anki
 import atalhos
 import avalia
@@ -42,6 +43,7 @@ import microfone
 import modelos
 import motores
 import ouvido
+import tema
 import uso
 import visual
 from agentes import fast, ligeiro, livre
@@ -646,11 +648,12 @@ class Forma:
 
 
 def guarda_ajustes() -> None:
-    a = {"voz": voz.nome, "ler": lendo.is_set(), "falar": em_voz_alta.is_set(), "tamanho": tamanho, "antes do anki": antes_do_anki, "lugares": lugares}
+    a = {"voz": voz.nome, "ler": lendo.is_set(), "falar": em_voz_alta.is_set(), "tamanho": tamanho, "antes do anki": antes_do_anki, "lugares": lugares, "tema": tema.atual.nome}
     AJUSTES.write_text(json.dumps(a, ensure_ascii=False), "utf-8")
 
 
 def le_ajustes() -> None:
+    """Menos o tema: porta.py já o leu, e a pessoa pode ter trocado enquanto o programa carregava."""
     global tamanho, antes_do_anki
     try:
         a = json.loads(AJUSTES.read_text("utf-8"))
@@ -1011,8 +1014,6 @@ def tenta(acao):
 
 
 # ------------------------------------------------------------------ pop-up
-RAIO, FRACO, TEXTO = visual.AMARELO, visual.FRACO, visual.TEXTO
-COR_DO_MODO = {"cuidadoso": TEXTO, "rápido": RAIO, "total": visual.VERMELHO}
 DICAS = ("Abra a calculadora", "Abre o YouTube", "Nova aba", "Rola a página para baixo", "Pesquisa sepse no PubMed", "Vai para o Anki",
          "Clica em Entrar", "Minimiza a janela", "Abre a pasta Downloads", "Vira uma bolinha", "Fica do lado do Anki")  # fmt: skip
 DICA_S = 20  # de quanto em quanto tempo a dica muda
@@ -1027,66 +1028,19 @@ RESULTADO = {
 
 CONTINUE = "Continue, ou diga “pronto”"
 COMO_CORRIGIR = "Para eu corrigir, diga “avalia as minhas respostas”"
-poe = visual.poe
 
 
-class Ajustes(visual.Janela):
-    """A janela da engrenagem: o que vale para tudo e, embaixo, uma coluna para cada assinatura."""
-
-    L, COLUNA, LINHA = 720, 234, 23
+class Ajustes(ajustes.Janela):
+    """A janela da engrenagem: junta o que está escolhido e obedece aos cliques. O desenho é com ajustes.py."""
 
     def __init__(self, raiz: tk.Tk, fecha):
-        super().__init__(raiz)
+        super().__init__(raiz, self.escolheu)
         self.usos, self.fecha = {}, fecha
         self.monta()
 
     def monta(self) -> None:
-        """É montada de novo quando chega uma lista de modelos."""
-        for w in self.winfo_children():
-            w.destroy()
-
-        def rotulo(x, y, largura, texto="", acao=None, tamanho=14):
-            w = visual.rotulo(self, tamanho, acao=acao, text=texto, anchor="w")
-            w.place(x=x, y=y, width=largura)
-            return w
-
-        def escolhas(y, nome, opcoes, acao):
-            rotulo(16, y, 76, nome)
-            x, saida = 92, {}
-            for chave, texto, largura in opcoes:
-                saida[chave] = rotulo(x, y, largura, texto, lambda chave=chave: acao(chave))
-                x += largura + 10
-            return saida, x
-
-        def risco(y):
-            tk.Frame(self, bg=visual.TRACO).place(x=16, y=y, width=self.L - 32, height=1)
-
-        self.tamanhos, _ = escolhas(14, "Tamanho", [(f, n, w) for (f, n), w in zip(visual.FORMAS.items(), (58, 58, 56, 124))], muda_tamanho)
-        self.modos, x = escolhas(42, "Modo", (("cuidadoso", "Cuidadoso", 74), ("rápido", "Rápido", 52), ("total", "Permissão total", 112)), muda_modo)
-        self.sobre = rotulo(x + 6, 42, self.L - x - 22)
-        visual.rotulo(self, 14, visual.ICONES, self.fecha, text=visual.ICONE["fechar"]).place(x=self.L - 40, y=6, width=34, height=34)
-        self.falas = rotulo(16, 70, 350, acao=lambda: liga_falas(not em_voz_alta.is_set()))
-        self.leitura = rotulo(16, 98, 350, acao=lambda: liga_leitura(not lendo.is_set()))
-        self.voz = rotulo(366, 70, 338, acao=troca_voz)
-        self.fast = rotulo(366, 98, 338, acao=lambda: liga_fast(not fast.is_set()))
-        risco(128)
-        self.empresas, self.consumo, self.reservas, self.opcoes = {}, {}, {}, {}
-        listas = {e: modelos.colunas(e) for e in modelos.MODELOS}
-        lista = 232  # onde começam os modelos
-        pensa = lista + self.LINHA * max(len(c) for par in listas.values() for c in par) + 8
-        rotulo(16, 208, self.L - 32, "Modelos: os de cima são mais leves e gastam menos; os de baixo, mais fortes. À direita, as versões anteriores.", tamanho=13)
-        rotulo(16, pensa, self.L - 32, "Quanto pensa antes de agir: mais é mais lento e gasta mais do plano.", tamanho=13)
-        for i, (empresa, colunas) in enumerate(listas.items()):
-            x = 16 + self.COLUNA * i
-            self.empresas[empresa] = rotulo(x, 138, 220, acao=lambda e=empresa: usa_empresa(e), tamanho=18)
-            self.consumo[empresa] = rotulo(x, 164, 222, tamanho=13)
-            self.reservas[empresa] = rotulo(x, 184, 220, acao=lambda e=empresa: muda_reserva(e))
-            for n, coluna in enumerate(colunas):
-                for j, m in enumerate(coluna):
-                    self.opcoes[empresa, m.id] = rotulo(x + 110 * n, lista + self.LINHA * j, 108, m.nome, lambda e=empresa, id=m.id: escolhe(e, id=id))
-            for n, nivel in enumerate(modelos.NIVEIS):
-                self.opcoes[empresa, nivel] = rotulo(x + 44 * n, pensa + 24, 43, "", lambda e=empresa, nivel=nivel: escolhe(e, nivel=nivel))
-        self.A = pensa + 58
+        """As listas só são refeitas quando chegam outras."""
+        self.listas = {e: tuple(tuple((m.id, m.nome) for m in coluna) for coluna in modelos.colunas(e)) for e in modelos.MODELOS}
 
     def consulta(self) -> None:
         """Pede o consumo e, uma vez por dia, a lista de modelos."""
@@ -1098,31 +1052,23 @@ class Ajustes(visual.Janela):
         if modelos.velha():
             uso.consulta_modelos(list(filter(rodizio.de, modelos.MODELOS)), lambda: avisos.put(("modelos", "")))
 
+    def empresa(self, qual: str) -> ajustes.Empresa:
+        espec, lugar = rodizio.de(qual) if rodizio else "", reserva(qual)
+        em_uso, ligada = lugar == "em uso agora", lugar not in ("desligada", "não está instalado", "")
+        _, id, nivel = modelos.separa(espec) if espec else ("", "", "")
+        niveis = tuple((n, modelos.NIVEIS[n]) for n in modelos.niveis(qual, id)) if espec else ()
+        return ajustes.Empresa(motores.NOMES[qual], em_uso, self.usos.get(qual, ""), lugar, bool(espec) and not em_uso, ligada, self.listas[qual], id, niveis, nivel)
+
     def mostra(self) -> None:
-        letra = lambda sim, px=14: (visual.FORTE_MIUDA if sim else visual.NORMAL, -px)  # noqa: E731
-        azul, sim_nao = visual.AZUL, lambda evento: "LIGADO" if evento.is_set() else "desligado"
-        atual = modo()
-        for forma, w in self.tamanhos.items():
-            poe(w, fg=visual.VERDE if forma == tamanho else FRACO, font=letra(forma == tamanho))
-        for m, w in self.modos.items():
-            poe(w, fg=COR_DO_MODO[m] if m == atual else FRACO, font=letra(m == atual))
-        poe(self.sobre, text={"cuidadoso": "só faço o que parecer pedido", "rápido": "tudo o que você falar é pedido"}.get(atual, "não pergunto nada"))
-        poe(self.falas, text=f"Ouvir as minhas falas: {sim_nao(em_voz_alta)}", fg=azul if em_voz_alta.is_set() else FRACO)
-        poe(self.leitura, text=f"Ler os cartões do Anki: {sim_nao(lendo)}", fg=azul if lendo.is_set() else FRACO)
-        poe(self.voz, text=f"Voz: {voz.nome} ⇄  (Microsoft, online)")
-        poe(self.fast, text=f"Fast do ChatGPT: {sim_nao(fast)}  (gasta mais do plano)", fg=RAIO if fast.is_set() else FRACO)
-        for empresa, w in self.empresas.items():
-            espec, lugar = rodizio.de(empresa) if rodizio else "", reserva(empresa)
-            em_uso, ligada = lugar == "em uso agora", lugar not in ("desligada", "não está instalado", "")
-            poe(w, text=("● " if em_uso else "○ ") + motores.NOMES[empresa], fg=TEXTO if em_uso else FRACO, font=letra(em_uso, 18))
-            poe(self.consumo[empresa], text=self.usos.get(empresa, ""))
-            poe(self.reservas[empresa], text=lugar + ("" if em_uso or not espec else " ⇄"), fg=azul if ligada else FRACO)
-            escolhidos = modelos.separa(espec)[1:] if espec else ()
-            aceita = modelos.niveis(empresa, escolhidos[0]) if espec else ()
-            for (e, opcao), w in self.opcoes.items():
-                if e == empresa:
-                    sim, texto = opcao in escolhidos, {"text": modelos.NIVEIS[opcao] if opcao in aceita else ""} if opcao in modelos.NIVEIS else {}
-                    poe(w, fg=(azul if ligada else TEXTO) if sim else FRACO, font=letra(sim), **texto)
+        super().mostra(ajustes.Escolhas(tamanho, modo(), em_voz_alta.is_set(), lendo.is_set(), voz.nome, fast.is_set(), tuple((e, self.empresa(e)) for e in modelos.MODELOS)))
+
+    def escolheu(self, zona) -> None:
+        o_que, *qual = (zona,) if isinstance(zona, str) else zona
+        {
+            "fechar": self.fecha, "falas": lambda: liga_falas(not em_voz_alta.is_set()), "leitura": lambda: liga_leitura(not lendo.is_set()), "voz": troca_voz,
+            "fast": lambda: liga_fast(not fast.is_set()), "tamanho": muda_tamanho, "modo": muda_modo, "empresa": usa_empresa, "reserva": muda_reserva,
+            "modelo": lambda e, id: escolhe(e, id=id), "nivel": lambda e, nivel: escolhe(e, nivel=nivel),
+        }[o_que](*qual)  # fmt: skip
 
 
 class Popup:
@@ -1140,7 +1086,7 @@ class Popup:
         acoes = {
             "pausar": alterna_pausa, "raio": lambda: muda_modo("cuidadoso" if modo() == "rápido" else "rápido"),
             "cadeado": lambda: muda_modo("anterior" if livre.is_set() else "total"), "engrenagem": self.abre_ajustes, "fechar": self.sair,
-            "forma": muda_tamanho, "guardar": guarda_ajustes, "dispensar": self.dispensa, "ouvir": repete_fala,
+            "tema": self.muda_tema, "forma": muda_tamanho, "guardar": guarda_ajustes, "dispensar": self.dispensa, "ouvir": repete_fala,
             "sempre": lambda: liga_falas(not em_voz_alta.is_set()),
         }  # fmt: skip
         if porta:
@@ -1161,9 +1107,24 @@ class Popup:
     def abre_ajustes(self) -> None:
         if self.ajustes is None:
             self.ajustes = Ajustes(self.raiz, self.abre_ajustes)
-        self.ajustes.aparecer(not self.ajustes.aparece)
-        if self.ajustes.aparece:
+        abre = not self.ajustes.aparece
+        if abre:
             self.ajustes.consulta()
+            self.poe_ajustes()  # antes de aparecer, para não piscar com o que mostrava da outra vez
+        self.ajustes.aparecer(abre)
+        self.mostra()
+
+    def poe_ajustes(self) -> None:
+        self.ajustes.mostra()
+        onde = self.tela.onde
+        if self.tela.forma == "anki":  # o painel é alto demais: abre acima dos botões dele
+            onde = onde[2] - 10, onde[3] - 80, onde[2], onde[3]
+        self.ajustes.coloca(*visual.perto(onde, *self.ajustes.tamanho, self.tela.util))
+
+    def muda_tema(self) -> None:
+        """Vale na hora em todas as janelas: cada uma vê que o tema mudou e se desenha de novo."""
+        tema.troca()
+        guarda_ajustes()
         self.mostra()
 
     def dispensa(self) -> None:
@@ -1277,9 +1238,7 @@ class Popup:
         area = janelas.area_util(anki.janela()) if forma == "anki" else ()
         self.tela.mostra(forma, self.cena(forma), microfone.nivel(), time.monotonic(), tamanho, area)
         if self.ajustes and self.ajustes.aparece:
-            self.ajustes.mostra()
-            onde = self.tela.onde if forma != "anki" else (area[2] - 10, area[3] - 80, area[2], area[3])
-            self.ajustes.coloca(*visual.perto(onde, self.ajustes.L, self.ajustes.A, self.tela.util), self.ajustes.L, self.ajustes.A)
+            self.poe_ajustes()
 
     def atualiza(self) -> None:
         try:
