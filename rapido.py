@@ -32,6 +32,7 @@ from freefall.audio.voice import VoicePipeline
 from freefall.config import split_spec
 
 import anki
+import antigo
 import atalhos
 import avalia
 import comandos
@@ -42,6 +43,7 @@ import microfone
 import modelos
 import motores
 import ouvido
+import tema
 import uso
 import visual
 from agentes import fast, ligeiro, livre
@@ -646,11 +648,12 @@ class Forma:
 
 
 def guarda_ajustes() -> None:
-    a = {"voz": voz.nome, "ler": lendo.is_set(), "falar": em_voz_alta.is_set(), "tamanho": tamanho, "antes do anki": antes_do_anki, "lugares": lugares}
+    a = {"voz": voz.nome, "ler": lendo.is_set(), "falar": em_voz_alta.is_set(), "tamanho": tamanho, "antes do anki": antes_do_anki, "lugares": lugares, "tema": tema.atual.nome}
     AJUSTES.write_text(json.dumps(a, ensure_ascii=False), "utf-8")
 
 
 def le_ajustes() -> None:
+    """Menos o tema: porta.py já o leu, e a pessoa pode ter trocado enquanto o programa carregava."""
     global tamanho, antes_do_anki
     try:
         a = json.loads(AJUSTES.read_text("utf-8"))
@@ -1011,8 +1014,8 @@ def tenta(acao):
 
 
 # ------------------------------------------------------------------ pop-up
-RAIO, FRACO, TEXTO = visual.AMARELO, visual.FRACO, visual.TEXTO
-COR_DO_MODO = {"cuidadoso": TEXTO, "rápido": RAIO, "total": visual.VERMELHO}
+RAIO, FRACO, TEXTO = antigo.AMARELO, antigo.FRACO, antigo.TEXTO
+COR_DO_MODO = {"cuidadoso": TEXTO, "rápido": RAIO, "total": antigo.VERMELHO}
 DICAS = ("Abra a calculadora", "Abre o YouTube", "Nova aba", "Rola a página para baixo", "Pesquisa sepse no PubMed", "Vai para o Anki",
          "Clica em Entrar", "Minimiza a janela", "Abre a pasta Downloads", "Vira uma bolinha", "Fica do lado do Anki")  # fmt: skip
 DICA_S = 20  # de quanto em quanto tempo a dica muda
@@ -1027,10 +1030,10 @@ RESULTADO = {
 
 CONTINUE = "Continue, ou diga “pronto”"
 COMO_CORRIGIR = "Para eu corrigir, diga “avalia as minhas respostas”"
-poe = visual.poe
+poe = antigo.poe
 
 
-class Ajustes(visual.Janela):
+class Ajustes(antigo.Janela):
     """A janela da engrenagem: o que vale para tudo e, embaixo, uma coluna para cada assinatura."""
 
     L, COLUNA, LINHA = 720, 234, 23
@@ -1046,7 +1049,7 @@ class Ajustes(visual.Janela):
             w.destroy()
 
         def rotulo(x, y, largura, texto="", acao=None, tamanho=14):
-            w = visual.rotulo(self, tamanho, acao=acao, text=texto, anchor="w")
+            w = antigo.rotulo(self, tamanho, acao=acao, text=texto, anchor="w")
             w.place(x=x, y=y, width=largura)
             return w
 
@@ -1059,12 +1062,12 @@ class Ajustes(visual.Janela):
             return saida, x
 
         def risco(y):
-            tk.Frame(self, bg=visual.TRACO).place(x=16, y=y, width=self.L - 32, height=1)
+            tk.Frame(self, bg=antigo.TRACO).place(x=16, y=y, width=self.L - 32, height=1)
 
         self.tamanhos, _ = escolhas(14, "Tamanho", [(f, n, w) for (f, n), w in zip(visual.FORMAS.items(), (58, 58, 56, 124))], muda_tamanho)
         self.modos, x = escolhas(42, "Modo", (("cuidadoso", "Cuidadoso", 74), ("rápido", "Rápido", 52), ("total", "Permissão total", 112)), muda_modo)
         self.sobre = rotulo(x + 6, 42, self.L - x - 22)
-        visual.rotulo(self, 14, visual.ICONES, self.fecha, text=visual.ICONE["fechar"]).place(x=self.L - 40, y=6, width=34, height=34)
+        antigo.rotulo(self, 14, antigo.ICONES, self.fecha, text=antigo.ICONE["fechar"]).place(x=self.L - 40, y=6, width=34, height=34)
         self.falas = rotulo(16, 70, 350, acao=lambda: liga_falas(not em_voz_alta.is_set()))
         self.leitura = rotulo(16, 98, 350, acao=lambda: liga_leitura(not lendo.is_set()))
         self.voz = rotulo(366, 70, 338, acao=troca_voz)
@@ -1099,11 +1102,11 @@ class Ajustes(visual.Janela):
             uso.consulta_modelos(list(filter(rodizio.de, modelos.MODELOS)), lambda: avisos.put(("modelos", "")))
 
     def mostra(self) -> None:
-        letra = lambda sim, px=14: (visual.FORTE_MIUDA if sim else visual.NORMAL, -px)  # noqa: E731
-        azul, sim_nao = visual.AZUL, lambda evento: "LIGADO" if evento.is_set() else "desligado"
+        letra = lambda sim, px=14: (antigo.FORTE_MIUDA if sim else antigo.NORMAL, -px)  # noqa: E731
+        azul, sim_nao = antigo.AZUL, lambda evento: "LIGADO" if evento.is_set() else "desligado"
         atual = modo()
         for forma, w in self.tamanhos.items():
-            poe(w, fg=visual.VERDE if forma == tamanho else FRACO, font=letra(forma == tamanho))
+            poe(w, fg=antigo.VERDE if forma == tamanho else FRACO, font=letra(forma == tamanho))
         for m, w in self.modos.items():
             poe(w, fg=COR_DO_MODO[m] if m == atual else FRACO, font=letra(m == atual))
         poe(self.sobre, text={"cuidadoso": "só faço o que parecer pedido", "rápido": "tudo o que você falar é pedido"}.get(atual, "não pergunto nada"))
@@ -1140,7 +1143,7 @@ class Popup:
         acoes = {
             "pausar": alterna_pausa, "raio": lambda: muda_modo("cuidadoso" if modo() == "rápido" else "rápido"),
             "cadeado": lambda: muda_modo("anterior" if livre.is_set() else "total"), "engrenagem": self.abre_ajustes, "fechar": self.sair,
-            "forma": muda_tamanho, "guardar": guarda_ajustes, "dispensar": self.dispensa, "ouvir": repete_fala,
+            "forma": muda_tamanho, "guardar": guarda_ajustes, "dispensar": self.dispensa, "ouvir": repete_fala, "tema": self.muda_tema,
             "sempre": lambda: liga_falas(not em_voz_alta.is_set()),
         }  # fmt: skip
         if porta:
@@ -1164,6 +1167,12 @@ class Popup:
         self.ajustes.aparecer(not self.ajustes.aparece)
         if self.ajustes.aparece:
             self.ajustes.consulta()
+        self.mostra()
+
+    def muda_tema(self) -> None:
+        """Vale na hora em todas as janelas: cada uma vê que o tema mudou e se desenha de novo."""
+        tema.troca()
+        guarda_ajustes()
         self.mostra()
 
     def dispensa(self) -> None:
