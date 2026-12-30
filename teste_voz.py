@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 import atalhos
 import microfone
 import ouvido
@@ -73,6 +75,70 @@ class Ouvido(unittest.TestCase):
              mock.patch.object(ouvido, "Reserva", lambda: "reserva"), mock.patch("builtins.print"):  # fmt: skip
             ouvido.carrega()
             self.assertEqual(ouvido._motor, "reserva")
+
+
+class Longa(unittest.TestCase):
+    """O que uma pausa já fez transcrever não volta inteiro para o modelo. Aqui o modelo é de mentira: o som é a hora
+    de cada amostra, e ele "ouve" as palavras do roteiro que estiverem inteiras no trecho."""
+
+    ROTEIRO = [(0.5 * i, 0.5 * i + 0.4, f"palavra{i}") for i in range(60)]
+
+    def setUp(self):
+        self.trechos, self.roteiro, self.no_meio = [], self.ROTEIRO, lambda: None
+        self.addCleanup(ouvido.esquece)
+        ouvido.esquece()
+        remenda = mock.patch.object(ouvido, "_motor", self)
+        remenda.start()
+        self.addCleanup(remenda.stop)
+
+    def ouve(self, onda):
+        self.de, self.ate = onda[0] * 327.68 - 0.01, onda[-1] * 327.68
+        self.trechos.append(round(self.ate - self.de))
+        self.no_meio()
+        return " ".join(p for *_, p in self.palavras())
+
+    def palavras(self):
+        return [(a - self.de, b - self.de, p) for a, b, p in self.roteiro if a >= self.de - 0.005 and b <= self.ate + 0.005]
+
+    @staticmethod
+    def som(segundos):
+        return (np.arange(int(segundos * ouvido.RATE)) // 160 + 1).astype(np.int16).tobytes()
+
+    def dito(self, segundos):
+        return " ".join(p for _, b, p in self.ROTEIRO if b <= segundos)
+
+    def test_so_o_trecho_novo_volta_e_nada_se_perde_nem_se_repete(self):
+        for segundos in (10, 13, 21, 29):
+            self.assertEqual(ouvido.transcreve(self.som(segundos)), self.dito(segundos))
+            self.assertEqual(ouvido.duracao, segundos)
+        self.assertEqual(self.trechos, [10, 7, 15, 12])
+
+    def test_outra_fala_vai_inteira(self):
+        ouvido.transcreve(self.som(10))
+        ouvido.transcreve(self.som(13)[320:])
+        self.assertEqual(self.trechos, [10, 13])
+
+    def test_fala_curta_nao_e_guardada(self):
+        ouvido.transcreve(self.som(7))
+        ouvido.transcreve(self.som(12))
+        self.assertEqual(self.trechos, [7, 12])
+
+    def test_sem_palavra_igual_vai_inteira(self):
+        ouvido.transcreve(self.som(10))
+        self.roteiro = [(a, b, f"outra{i}") for i, (a, b, _) in enumerate(self.ROTEIRO)]
+        self.assertEqual(ouvido.transcreve(self.som(13)), " ".join(p for _, b, p in self.roteiro if b <= 13))
+        self.assertEqual(self.trechos, [10, 7, 13])
+
+    def test_o_que_a_pausa_cortou_nao_volta(self):
+        """Nem o que já estava guardado, nem o que o modelo ainda ouvia quando a pessoa pausou."""
+        ouvido.transcreve(self.som(10))
+        with mock.patch.object(microfone, "mic", microfone.Microfone()):
+            microfone.fecha()
+        self.assertEqual(ouvido._comeco, (b"", []))
+        self.no_meio = ouvido.esquece
+        ouvido.transcreve(self.som(13))
+        self.assertEqual(ouvido._comeco, (b"", []))
+        self.assertEqual(self.trechos, [10, 13])
 
 
 if __name__ == "__main__":

@@ -53,9 +53,15 @@ NOMES = tuple((re.compile(rf"\b(?:{p})\b", re.I), nome) for p, nome in (
 GREGAS = str.maketrans("αβγδεζηθικλμνξοπρσςτυφχψω", "abgdezitiklmnxoprsstifkso")
 MISTURADA = re.compile(r"[Α-ώ]{2}|[a-zà-ÿ][Α-ώ]")  # "β" sozinho, "μg", "γGT" e "TNFα" ficam
 
+# Em uma resposta longa, uma pausa já fez transcrever o começo. Na seguinte, o modelo refaz só os últimos VOLTA_S segundos
+# dele e o trecho novo, e os dois textos se juntam em uma palavra igual nos dois. Sem voltar, erraria a palavra do corte.
+PARTE_S, VOLTA_S, PERTO_S = 8.0, 4.0, 0.25
+
 duracao = 0.0  # segundos da última gravação
 falado = 0.0  # segundos em que havia mesmo voz nela
 _vez, _motor = threading.Lock(), None
+_comeco: tuple[bytes, list] = (b"", [])  # da última fala longa: o som até uma pausa, e as palavras dele (de, até, palavra)
+_pausas = 0  # quantas vezes a pessoa mandou esquecer
 
 
 class Carga(C.Structure):
@@ -64,6 +70,10 @@ class Carga(C.Structure):
 
 class Sessao(C.Structure):
     _fields_ = [("tamanho", C.c_uint64), ("fios", C.c_int), ("tipo", C.c_int), ("contexto", C.c_int32)]
+
+
+class Palavra(C.Structure):
+    _fields_ = [("tamanho", C.c_uint64), ("de", C.c_int64), ("ate", C.c_int64), ("_1", C.c_int64), ("_2", C.c_int64), ("texto", C.c_char_p)]
 
 
 class Pedido(C.Structure):
@@ -111,6 +121,11 @@ class Cohere:
         d.transcribe_full_text.restype = C.c_char_p
         d.transcribe_full_text.argtypes = [C.c_void_p]
         d.transcribe_run.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]
+        d.transcribe_n_words.argtypes, d.transcribe_word_init.argtypes = [C.c_void_p], [C.c_void_p]
+        d.transcribe_get_word.argtypes = [C.c_void_p, C.c_int, C.c_void_p]
+        d.transcribe_word_init(C.byref(palavra := Palavra()))
+        if palavra.tamanho != C.sizeof(Palavra):
+            raise OSError("esta versão da transcribe.dll não é a que eu conheço")
 
     def _certo(self, codigo: int) -> None:
         if codigo:
@@ -125,8 +140,20 @@ class Cohere:
         return (self.dll.transcribe_full_text(self.h) or b"").decode("utf-8", "replace")
 
 
+    def palavras(self) -> list[tuple[float, float, str]]:
+        """As palavras do que ele acabou de ouvir: (segundo em que começa, em que acaba, palavra)."""
+        achadas = []
+        for i in range(self.dll.transcribe_n_words(self.h)):
+            self.dll.transcribe_word_init(C.byref(p := Palavra()))
+            self._certo(self.dll.transcribe_get_word(self.h, i, C.byref(p)))
+            achadas.append((p.de / 1000, p.ate / 1000, p.texto.decode("utf-8", "replace")))
+        return achadas
+
+
 class Reserva:
     """O reconhecedor que já vem com o Freefall."""
+
+    palavras = staticmethod(list)  # não diz quando cada uma foi dita: com ele a fala vai sempre inteira
 
     def __init__(self):
         local_speech._run(RESERVA, None)
@@ -155,6 +182,37 @@ def com_voz(onda: np.ndarray) -> float:
         return 0.0
     forca = np.sqrt((quadros**2).mean(1))
     return 0.01 * int((forca > max(0.004, 0.08 * forca.max())).sum())
+
+
+def emenda(velhas: list, novas: list, de: float, corte: float) -> list:
+    """As palavras dos dois trechos, que se sobrepõem de `de` até `corte`: passa de um para o outro em uma palavra igual,
+    dita no mesmo instante, o mais longe possível das duas beiradas. Vazio se não há nenhuma."""
+    iguais = [(min(a - de, corte - b), i, j) for i, (a, b, velha) in enumerate(velhas) for j, (c, d, nova) in enumerate(novas)
+              if abs(a - c) < PERTO_S and abs(b - d) < PERTO_S and b >= de and (letras := _so_letras(velha)) and letras == _so_letras(nova)]
+    _, i, j = max(iguais, default=(0, 0, len(novas)))
+    return velhas[:i] + novas[j:]
+
+
+def _so_letras(palavra: str) -> str:
+    return re.sub(r"\W", "", palavra).lower()
+
+
+def _continua(pcm: bytes, onda: np.ndarray) -> list:
+    """As palavras da fala, se ela é a continuação da que a última pausa fez transcrever. Vazio: tem de ir inteira."""
+    som, velhas = _comeco
+    if not velhas or not pcm.startswith(som):
+        return []
+    corte = len(som) // 2
+    de = corte - int(VOLTA_S * RATE)
+    _motor.ouve(onda[de:])
+    return emenda(velhas, [(a + de / RATE, b + de / RATE, p) for a, b, p in _motor.palavras()], de / RATE, corte / RATE)
+
+
+def esquece() -> None:
+    """A pessoa pausou: nada do que ela disse fica guardado, nem o que o modelo ainda está ouvindo."""
+    global _comeco, _pausas
+    _pausas += 1
+    _comeco = b"", []
 
 
 def _latina(palavra: re.Match) -> str:
@@ -187,7 +245,7 @@ def grafia(texto: str) -> str:
 
 def transcreve(pcm: bytes, rate: int = RATE) -> str:
     """O texto da fala, ou "" se foi só ruído."""
-    global duracao, falado
+    global duracao, falado, _comeco
     carrega()
     onda = np.frombuffer(pcm[: len(pcm) // 2 * 2], np.int16).astype(np.float32) / 32768
     if rate != RATE and len(onda):
@@ -196,6 +254,12 @@ def transcreve(pcm: bytes, rate: int = RATE) -> str:
     if len(onda) < RATE // 10:
         return ""
     with _vez:
-        duracao, falado = len(onda) / RATE, com_voz(onda)
-        texto = _motor.ouve(onda)
+        duracao, falado, pausas = len(onda) / RATE, com_voz(onda), _pausas
+        palavras = _continua(pcm, onda) if rate == RATE else []
+        texto = " ".join(p for *_, p in palavras) or _motor.ouve(onda)
+        novo = len(pcm) - (len(_comeco[0]) if palavras else 0)
+        if rate == RATE and novo >= 2 * PARTE_S * RATE:
+            _comeco = pcm, palavras or _motor.palavras()
+        if pausas != _pausas:  # pausou enquanto o modelo ouvia
+            _comeco = b"", []
     return grafia(arruma(texto))
