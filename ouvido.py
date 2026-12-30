@@ -53,14 +53,9 @@ NOMES = tuple((re.compile(rf"\b(?:{p})\b", re.I), nome) for p, nome in (
 GREGAS = str.maketrans("αβγδεζηθικλμνξοπρσςτυφχψω", "abgdezitiklmnxoprsstifkso")
 MISTURADA = re.compile(r"[Α-ώ]{2}|[a-zà-ÿ][Α-ώ]")  # "β" sozinho, "μg", "γGT" e "TNFα" ficam
 
-# Em uma resposta longa, o que uma pausa já fez transcrever não volta para o modelo: só o trecho novo. O mínimo, em
-# segundos, de cada parte, do trecho novo e do silêncio depois do corte. Parte curta erra mais: o modelo usa o que veio antes.
-PARTE_S, NOVO_S, SILENCIO_S = 8.0, 3.0, 0.25
-
 duracao = 0.0  # segundos da última gravação
 falado = 0.0  # segundos em que havia mesmo voz nela
 _vez, _motor = threading.Lock(), None
-_partes: list[tuple[bytes, str]] = []  # da última fala: (o som do começo até uma pausa, o texto dele)
 
 
 class Carga(C.Structure):
@@ -153,27 +148,13 @@ def carrega() -> None:
             grafia("pronto")  # abre a lista de termos e o corretor do Windows
 
 
-def com_voz(onda: np.ndarray) -> np.ndarray:
-    """De 10 em 10 ms: tem som de voz, ou é silêncio?"""
+def com_voz(onda: np.ndarray) -> float:
+    """Quantos segundos têm som de voz, e não o silêncio das pontas."""
     quadros = onda[: len(onda) // 160 * 160].reshape(-1, 160)
+    if not len(quadros):
+        return 0.0
     forca = np.sqrt((quadros**2).mean(1))
-    return forca > max(0.004, 0.08 * forca.max(initial=0))
-
-
-def _ja_transcrito(pcm: bytes, voz: np.ndarray) -> tuple[int, str]:
-    """(quantas amostras do começo desta fala já têm texto, o texto). Zero se ela é outra, e não a continuação da última."""
-    while _partes and not pcm.startswith(_partes[-1][0]):
-        _partes.pop()
-    for som, texto in reversed(_partes):
-        corte = len(som) // 2
-        if len(pcm) // 2 - corte >= NOVO_S * RATE and not voz[corte // 160 :][: int(SILENCIO_S * 100)].any():
-            return corte, texto
-    return 0, ""
-
-
-def esquece() -> None:
-    """A pessoa pausou: nada do que ela disse fica guardado."""
-    _partes.clear()
+    return 0.01 * int((forca > max(0.004, 0.08 * forca.max())).sum())
 
 
 def _latina(palavra: re.Match) -> str:
@@ -215,13 +196,6 @@ def transcreve(pcm: bytes, rate: int = RATE) -> str:
     if len(onda) < RATE // 10:
         return ""
     with _vez:
-        voz = com_voz(onda)
-        duracao, falado = len(onda) / RATE, 0.01 * int(voz.sum())
-        corte, texto = _ja_transcrito(pcm, voz) if rate == RATE else (0, "")
-        novo = arruma(_motor.ouve(onda[corte:]))
-        if corte and not novo:  # do trecho sozinho não saiu nada: com o que veio antes pode sair
-            corte, texto, novo = 0, "", arruma(_motor.ouve(onda))
-        texto = f"{texto} {novo}".strip()
-        if texto and rate == RATE and len(onda) - corte >= PARTE_S * RATE:
-            _partes.append((pcm, texto))
-    return grafia(texto)
+        duracao, falado = len(onda) / RATE, com_voz(onda)
+        texto = _motor.ouve(onda)
+    return grafia(arruma(texto))
