@@ -358,7 +358,7 @@ class Carregando(EmPastaVazia):
         self.assertEqual((desenhos, sys.meta_path), ([threading.get_ident()] * 3, antes), "tres, um e quatro")
         self.assertEqual((p.pausado, p.cena().estado), (True, "pausado"), "o clique valeu no meio dos imports")
 
-    def test_o_sinal_fica_parado_para_nao_atrasar_a_carga(self):
+    def test_o_sinal_fica_parado_enquanto_carrega(self):
         horas = itertools.count(100, 0.05)
         with mock.patch.object(porta, "time", NS(monotonic=lambda: next(horas))):
             p = self.abre()
