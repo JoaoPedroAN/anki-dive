@@ -29,7 +29,6 @@ import win32process
 import teste_rapido  # as proibições de lá valem aqui: nada age no computador nem enxerga o Anki aberto  # noqa: F401
 import abrir
 import agentes
-import antigo
 import janelas
 import microfone
 import motores
@@ -269,7 +268,7 @@ class Carregando(EmPastaVazia):
 
         self.addCleanup(tema.usa, "escuro")
         self.fios, self.no_anki = [], False
-        for troca in (*(mock.patch.object(classe, "na_tela", sem_tela) for classe in (visual.Camada, antigo.Janela, antigo.Camada)), mock.patch.object(antigo.Camada, "desenha"), mock.patch.object(tk.Tk, "winfo_pointerxy", lambda raiz: (5, 5)),
+        for troca in (mock.patch.object(visual.Camada, "na_tela", sem_tela), mock.patch.object(tk.Tk, "winfo_pointerxy", lambda raiz: (5, 5)),
                       mock.patch.multiple(visual, alcas=[], sombras=[]), mock.patch.object(rapido, "AJUSTES", self.pasta / "ajustes.json"),
                       mock.patch.object(porta, "anki_em_uso", lambda: self.no_anki), mock.patch.object(rapido.anki, "em_uso", lambda: self.no_anki),
                       mock.patch.multiple(rapido, tamanho="regular", antes_do_anki="regular", lugares={}, rodizio=None, instala=mock.Mock()),

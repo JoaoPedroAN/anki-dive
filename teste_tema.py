@@ -5,8 +5,11 @@ import unittest
 from unittest import mock
 
 import barra
+import circulo
+import painel
 import pintura
 import pranchas
+import tamanhos
 import tema
 import visual
 from teste_visual import contraste
@@ -65,16 +68,20 @@ class Tema(unittest.TestCase):
         with mock.patch.object(pintura, "escreve", mede):
             for nome in tema.TEMAS:
                 tema.usa(nome)
-                for prancha in ("01-regular", "2-grande"):
-                    pranchas.PRANCHAS[prancha]()
+                for desenha in pranchas.PRANCHAS.values():
+                    desenha()
                 for (c, *_), mouse in itertools.product(pranchas.CENAS.values(), visual.SECUNDARIOS):
                     if not c.texto:
                         for m in barra.BARRAS.values():
                             barra.desenha(c, m, mouse)
+                        circulo.gaveta(c, mouse)
+                        painel.desenha(c, 720, 500, mouse)
+                for forma in visual.FORMAS:
+                    tamanhos.desenha("regular", forma)
         self.piores = piores
         ruins = {chave: valor for chave, valor in piores.items() if valor[0] < chave[3]}
         self.assertEqual(ruins, {})
-        self.assertGreater(len(piores), 30, "mediu de verdade")
+        self.assertGreater(len(piores), 40, "mediu de verdade")
 
     def test_cada_sinal_se_destaca_do_fundo(self):
         """Desenho que diz alguma coisa: 3 para 1, no vidro de cada janela em que aparece."""

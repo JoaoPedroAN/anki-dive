@@ -1,8 +1,8 @@
 """As janelas do pop-up: como cada uma fica na tela, qual forma aparece, onde, e o que o mouse abre.
 
 Não sabe o que o programa faz: recebe uma Cena (o que mostrar) e avisa dos cliques pelas ações que lhe deram. Quem decide
-o que mostrar é rapido.py. As barras se desenham em barra.py, com as peças de pintura.py e as cores de tema.py. As outras
-formas ainda estão em antigo.py.
+o que mostrar é rapido.py. Cada forma desenha a si mesma (barra.py, circulo.py, painel.py, tamanhos.py e ajustes.py), com
+as peças de pintura.py e as cores de tema.py.
 """
 import ctypes
 import math
@@ -288,14 +288,12 @@ class Tela:
         """A janela, criada na primeira vez em que é usada."""
         if qual not in self.prontas:
             import barra
+            import circulo
+            import painel
+            import tamanhos
 
-            if qual in barra.BARRAS:
-                self.prontas[qual] = barra.Barra(self.raiz, self, barra.BARRAS[qual])
-            else:
-                import antigo
-
-                faz = {"círculo": antigo.Circulo, "balão": antigo.Balao, "gaveta": antigo.Gaveta, "tamanhos": antigo.Tamanhos, "anki": antigo.PainelAnki}
-                self.prontas[qual] = faz[qual](self.raiz, self)
+            faz = {"círculo": circulo.Circulo, "balão": circulo.Balao, "gaveta": circulo.Gaveta, "tamanhos": tamanhos.Tamanhos, "anki": painel.PainelAnki}
+            self.prontas[qual] = faz[qual](self.raiz, self) if qual in faz else barra.Barra(self.raiz, self, barra.BARRAS[qual])
         return self.prontas[qual]
 
     # ------------------------------------------------------- mudar de lugar

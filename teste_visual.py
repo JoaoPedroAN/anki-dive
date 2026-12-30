@@ -15,9 +15,9 @@ from PIL import Image, ImageChops, ImageStat
 
 import teste_rapido  # as proibições de lá valem aqui: nada age no computador nem enxerga o Anki aberto
 import anki
-import antigo
 import barra
 import janelas
+import painel
 import pintura
 import rapido
 import tema
@@ -54,16 +54,12 @@ def meio(w: visual.Camada, zona) -> tuple[int, int]:
     return w.lugar[0] + (x0 + x1) // 2, w.lugar[1] + (y0 + y1) // 2
 
 
-def clica(w, zona) -> None:
-    """Nas barras, no lugar do botão; nas janelas de antigo.py, na peça que é o botão."""
-    if isinstance(w, visual.Camada):
-        evento(w, "<Button-1>", *meio(w, zona))
-    else:
-        evento(w.botoes[zona] if zona in getattr(w, "botoes", ()) else w.linhas[zona] if zona in getattr(w, "linhas", ()) else getattr(w, zona))
+def clica(w: visual.Camada, zona) -> None:
+    evento(w, "<Button-1>", *meio(w, zona))
 
 
 def sem_tela(self, sim: bool) -> None:
-    """No lugar de `na_tela`: a janela é desenhada e obedece, mas nunca aparece."""
+    """No lugar de `Camada.na_tela`: a janela é desenhada e obedece, mas nunca aparece."""
 
 
 class Desenho(unittest.TestCase):
@@ -73,38 +69,23 @@ class Desenho(unittest.TestCase):
     def test_as_falas_tem_letra_que_se_le_de_longe(self):
         """Altura do "x" de 0,2 grau: 26 pontos a 60 cm e 37 a 85 cm nesta tela. Antes eram 12."""
         self.assertGreaterEqual(barra.BARRAS["regular"].degraus[0][0], 26)
-        for degraus in (barra.BARRAS["grande"].degraus, antigo.PainelAnki.DEGRAUS):
+        for degraus in (barra.BARRAS["grande"].degraus, painel.DEGRAUS):
             self.assertGreaterEqual(degraus[0][0], 37)
-
-    def test_contraste(self):
-        """O das janelas de antigo.py. O das barras é medido em teste_tema.py, no desenho pronto."""
-        fundos = [antigo.FUNDO, antigo.VINHO, antigo.RELEVO, *(tinta for _, tinta, _ in antigo.NOTAS.values())]
-        for fundo in fundos:
-            self.assertGreaterEqual(contraste(antigo.TEXTO, fundo), 7, fundo)
-            self.assertGreaterEqual(contraste(antigo.FRACO, fundo), 4.5, fundo)
-        self.assertGreaterEqual(contraste(antigo.FUNDO, antigo.AMARELO), 7, "a pergunta de risco")
-        for cor, tinta, _ in antigo.NOTAS.values():
-            self.assertGreaterEqual(min(contraste(cor, f) for f in (tinta, antigo.FUNDO, antigo.VINHO)), 4.5, cor)
-        for cor, fundo in ((antigo.APAGADO, antigo.FUNDO), (antigo.VERMELHO, antigo.VINHO), (antigo.AZUL, antigo.FUNDO), (antigo.FUNDO, antigo.VERMELHO)):
-            self.assertGreaterEqual(contraste(cor, fundo), 4.5, (cor, fundo))
 
     def test_cada_estado_se_reconhece_sem_cor(self):
         """Em tons de cinza, cada par de sinais ainda é bem diferente, nas barras e no círculo."""
-        casos = [*((e, 0) for e in ESTADOS), ("ouvindo", 5)]
-        jogos = [("antigo", {(e, n): antigo.sinal(56, 88, e, nivel=n).convert("LA").convert("L") for e, n in casos}, [antigo.barrinhas(28, n).convert("L") for n in antigo.NOTAS])]
         for nome, solto in itertools.product(tema.TEMAS, (False, True)):
             tema.usa(nome)
             cinza = {}
-            for e, n in casos:
+            for e, n in [*((e, 0) for e in ESTADOS), ("ouvindo", 5)]:
                 im = Image.new("RGBA", (88, 88), tema.atual.regular.corpo)
                 im.alpha_composite(pintura.sinal(56, 88, e, nivel=n, solto=solto))
                 cinza[e, n] = im.convert("L")
-            jogos.append(((nome, solto), cinza, [pintura.barrinhas(28, n).convert("L") for n in tema.atual.notas]))
-        for qual, cinza, barras in jogos:
             for a, b in itertools.combinations(cinza, 2):
                 diferenca = ImageStat.Stat(ImageChops.difference(cinza[a], cinza[b])).mean[0]
-                self.assertGreater(diferenca, 3, (qual, a, b))
-            self.assertTrue(all(ImageStat.Stat(ImageChops.difference(a, b)).mean[0] > 3 for a, b in itertools.combinations(barras, 2)), qual)
+                self.assertGreater(diferenca, 3, (nome, solto, a, b))
+            barras = [pintura.barrinhas(28, n).convert("L") for n in tema.atual.notas]
+            self.assertTrue(all(ImageStat.Stat(ImageChops.difference(a, b)).mean[0] > 3 for a, b in itertools.combinations(barras, 2)))
 
     def test_texto_em_linhas_sem_perder_palavra(self):
         self.assertEqual(pintura.quebra("um dois três quatro", len, 9, 3), (["um dois", "três", "quatro"], True))
@@ -119,7 +100,7 @@ class Desenho(unittest.TestCase):
         for (estado, (nota, texto)), nome, modo in zip(casos, itertools.cycle(tema.TEMAS), itertools.cycle(("cuidadoso", "rápido", "total"))):
             tema.usa(nome)
             c = replace(base, estado=estado, modo=modo, nota=nota, texto=texto)
-            for q in (barra.desenha(c, m) for m in barra.BARRAS.values()):
+            for q in (*(barra.desenha(c, m) for m in barra.BARRAS.values()), painel.desenha(c, 720, 1032), painel.desenha(c, 440, 728)):
                 x0, y0, x1, y1 = q.zonas["pausar"]
                 self.assertTrue(x1 - x0 >= 108 and y1 - y0 >= 42, "do tamanho de um dedo")
                 self.assertEqual(q.textos["pausar"], "Voltar" if estado == "pausado" else "Pausar")
@@ -159,7 +140,7 @@ class Janelas(unittest.TestCase):
     def setUpClass(cls):
         cls.mouse, cls.telas = [(5, 5)], [TELA]
         tela_de = lambda x=0, y=0: min(cls.telas, key=lambda t: max(t[0] - x, x - t[2], 0))  # noqa: E731  a mais perto do ponto
-        cls.trocas = [*(mock.patch.object(classe, "na_tela", sem_tela) for classe in (visual.Camada, antigo.Janela, antigo.Camada)), mock.patch.object(antigo.Camada, "desenha"),
+        cls.trocas = [mock.patch.object(visual.Camada, "na_tela", sem_tela),
                       mock.patch.object(tk.Tk, "winfo_pointerxy", lambda self: cls.mouse[0]), mock.patch.object(janelas, "area_util", lambda h=0: tela_de()), mock.patch.object(janelas, "area_do_ponto", tela_de),
                       mock.patch.object(rapido, "guarda_ajustes", lambda: cls.guardou.append(1)), mock.patch.object(rapido.Popup, "atualiza", lambda self: None),
                       mock.patch.object(rapido.uso, "consulta", lambda *a: None)]  # fmt: skip
@@ -208,13 +189,9 @@ class Janelas(unittest.TestCase):
     def visiveis(self) -> set:
         return {nome for nome, w in self.p.tela.prontas.items() if w.aparece}
 
-    def lido(self, dizer) -> str:
-        return " ".join(dizer.get("1.0", "end").split())
-
-    def fala_em(self, forma: str) -> tuple[str, int, str]:
-        """Da fala, nessa forma: o que está escrito, o tamanho da letra e a cor do fundo."""
-        w = self.p.tela.prontas["balão" if forma == "círculo" else forma]
-        return (w.quadro.lido(), w.quadro.usada, w.quadro.vidros["corpo"]) if isinstance(w, visual.Camada) else (self.lido(w.dizer), w.dizer.usada, w.dizer["bg"])
+    def quadro_da(self, forma: str) -> pintura.Quadro:
+        """Onde está a fala, nessa forma."""
+        return self.p.tela.prontas["balão" if forma == "círculo" else forma].quadro
 
     # ------------------------------------------------------------------ formas
     def test_cada_tamanho_e_uma_janela_e_o_circulo_so_abre_balao_para_ler(self):
@@ -232,7 +209,7 @@ class Janelas(unittest.TestCase):
         """Respostas longas já sumiram no meio uma vez."""
         for forma, fala in itertools.product(FORMAS, (MEDIA, LONGA)):
             w = self.na(forma, ("fala", fala))
-            lido = self.fala_em(forma)[0]
+            lido = self.quadro_da(forma).lido()
             esperado = fala.removeprefix("Difícil. ") if forma == "anki" else fala
             self.assertEqual(lido, esperado, forma)
             janela = self.p.tela.prontas["balão"] if forma == "círculo" else w
@@ -242,12 +219,12 @@ class Janelas(unittest.TestCase):
     def test_fala_comum_sai_na_letra_maior(self):
         for forma, letra in (("círculo", 28), ("regular", 28), ("grande", 46), ("anki", 52)):
             self.na(forma, ("fala", MEDIA))
-            self.assertEqual(self.fala_em(forma)[1], letra, forma)
+            self.assertEqual(self.quadro_da(forma).usada, letra, forma)
 
     def test_palavra_comprida_diminui_a_letra_em_vez_de_ser_cortada(self):
         for forma in FORMAS:
             self.na(forma, ("fala", "Faltou: esofagogastroduodenoscopia e colangiopancreatografia."))
-            self.assertEqual(self.fala_em(forma)[0], "Faltou: esofagogastroduodenoscopia e colangiopancreatografia.", forma)
+            self.assertEqual(self.quadro_da(forma).lido(), "Faltou: esofagogastroduodenoscopia e colangiopancreatografia.", forma)
 
     def test_os_lugares_de_fabrica_nao_cobrem_os_botoes_do_anki(self):
         for forma in FORMAS[:3]:
@@ -268,16 +245,15 @@ class Janelas(unittest.TestCase):
     def test_a_pergunta_de_risco_nao_passa_batido(self):
         for forma in FORMAS:
             w = self.na(forma, ("pergunta", "clicar em “Enviar”"))
-            lido, _, fundo = self.fala_em(forma)
-            self.assertIn("licar em “Enviar”", lido)
-            self.assertIn("Um toque no Ctrl = sim", lido)
-            self.assertEqual(fundo, tema.atual.pergunta if forma in barra.BARRAS else antigo.AMARELO, forma)
+            q, t = self.quadro_da(forma), tema.atual
+            self.assertIn("licar em “Enviar”", q.lido())
+            self.assertIn("Um toque no Ctrl = sim", q.lido())
+            self.assertIs(q.vidros["cartao" if forma == "anki" else "corpo"], {"anki": t.cartao_da_pergunta, "círculo": t.balao_da_pergunta}.get(forma, t.pergunta), forma)
             if forma == "anki":
-                self.assertEqual((w.titulo["text"], lido.count("Autoriza?")), ("Autoriza?", 0), "uma vez só")
+                self.assertEqual((w.quadro.textos["titulo"], q.lido().count("Autoriza?")), ("Autoriza?", 0), "uma vez só")
         rapido.livre.set()
         for forma in FORMAS[1:]:
-            w = self.na(forma, ("ouvindo", ""))
-            self.assertEqual(w.quadro.vidros["corpo"] if forma in barra.BARRAS else w["bg"], tema.atual.total if forma in barra.BARRAS else antigo.VINHO, "permissão total")
+            self.assertIs(self.na(forma, ("ouvindo", "")).quadro.vidros["corpo"], tema.atual.painel_total if forma == "anki" else tema.atual.total, "permissão total")
 
     def test_nenhuma_janela_toma_o_foco_nem_sai_nas_capturas(self):
         """E, na hora do clique da IA, todas deixam passar."""
@@ -298,10 +274,11 @@ class Janelas(unittest.TestCase):
 
     def test_o_clique_na_sombra_passa_sempre(self):
         """Ela fica por cima dos botões do Anki. É outra janela, que nunca recebe clique, com ou sem a IA agindo."""
-        for forma in barra.BARRAS:
+        for forma in FORMAS:
             self.na(forma, ("fala", MEDIA))
+        self.p.tela.pronta("gaveta"), self.p.tela.pronta("tamanhos")
         u32, captura = visual._u32, ctypes.c_ulong()
-        self.assertEqual(len(visual.sombras), 2)
+        self.assertGreaterEqual(len(visual.sombras), 4, "a do círculo, a do balão e a das duas barras")
         self.assertFalse(set(visual.sombras) & set(visual.alcas))
         for agindo in (True, False):
             visual.atravessa_todas(agindo)
@@ -310,14 +287,38 @@ class Janelas(unittest.TestCase):
                 self.assertEqual((captura.value, u32.GetWindowLongW(h, -20) & 0x080000A0), (0x11, 0x080000A0), agindo)
 
     # -------------------------------------------------------------------- tema
-    def test_trocar_entre_claro_e_escuro_em_todo_estado(self):
-        """Com uma fala na barra os botões vão para a gaveta, que ainda é a antiga e não tem este."""
-        for forma, estado in itertools.product(barra.BARRAS, ("carregando", "ouvindo", "fazendo", "pausado")):
-            w, antes = self.na(forma, (estado, "clicar em Enviar")), tema.atual
+    def com_botoes(self, forma: str, *avisos) -> visual.Camada:
+        """A janela em que estão os botões secundários: a da forma ou a gaveta, que o mouse abre."""
+        w = self.na(forma, *avisos)
+        if "tema" not in w.quadro.zonas:
+            x0, y0, x1, y1 = self.p.tela.onde
+            self.mouse[0] = (x0 + x1) // 2, (y0 + y1) // 2
+            self.na(forma), self.na(forma, depois=0.2)
+            w = self.p.tela.prontas["gaveta"]
+        return w
+
+    def test_trocar_entre_claro_e_escuro_em_toda_forma_e_estado(self):
+        for forma, estado in itertools.product(FORMAS, ("carregando", "ouvindo", "fazendo", "pergunta", "pausado")):
+            self.mouse[0] = (5, 5)
+            w, antes = self.com_botoes(forma, (estado, "clicar em Enviar")), tema.atual
             self.guardou.clear()
             clica(w, "tema")
             self.assertIsNot(tema.atual, antes, (forma, estado))
-            self.assertEqual((self.guardou, w.vista[0]), ([1], tema.atual.nome), "vale na hora, e fica guardado")
+            self.assertEqual(self.guardou, [1], "fica guardado")
+            self.assertEqual({j.vista[0] for j in self.p.tela.prontas.values() if j.aparece}, {tema.atual.nome}, (forma, estado))
+
+    def test_a_troca_vale_nas_janelas_ja_abertas(self):
+        w = self.na("regular")
+        self.p.abre_ajustes()
+        clica(w, "tamanho")
+        self.na("regular")
+        abertas = [w, self.p.ajustes, self.p.tela.prontas["tamanhos"]]
+        self.assertTrue(all(j.aparece for j in abertas))
+        corpos = [j.quadro.vidros["corpo"] for j in abertas]
+        clica(w, "tema")
+        self.assertEqual([j.quadro.vidros["corpo"] for j in abertas], [tema.CLARO.regular, tema.CLARO.janela, tema.CLARO.janela])
+        clica(w, "tema")
+        self.assertEqual([j.quadro.vidros["corpo"] for j in abertas], corpos)
 
     def test_a_dica_diz_para_onde_o_botao_do_tema_leva(self):
         w = self.na("regular")
@@ -332,7 +333,7 @@ class Janelas(unittest.TestCase):
     def test_so_ouvindo_a_janela_nao_e_redesenhada(self):
         """Com a voz entrando, só o pedaço do sinal é trocado. É o que deixa o processador livre."""
         with mock.patch.object(rapido, "DICAS", ("Abra a calculadora",)):
-            for forma in barra.BARRAS:
+            for forma in FORMAS[1:]:
                 w = self.na(forma)
                 with mock.patch.object(type(w), "pinta", side_effect=AssertionError("desenhou a janela inteira")), mock.patch.object(visual, "_leva") as leva:
                     for nivel in (0.2, 0.9, 0.9, 0.5, 0.0, 0.0):
@@ -440,6 +441,23 @@ class Janelas(unittest.TestCase):
             evento(w, qual, x + dx, y)
         self.assertEqual((self.p.tela.lugares, self.guardou, rapido.modo()), ({}, [], "rápido"))
 
+    def test_o_bico_aponta_para_quem_abriu_a_janela(self):
+        self.na("círculo", ("fala", MEDIA))
+        for centro, lado in (((1866, 700), "direita"), ((40, 500), "esquerda")):
+            self.p.tela.lugares["círculo"] = centro
+            self.na("círculo")
+            b = self.p.tela.prontas["balão"]
+            self.assertEqual((b.vista[-1][0], b.lugar[1] + b.vista[-1][1]), (lado, centro[1]))
+        self.p.recado_ate = 0.0
+        w = self.na("regular")
+        clica(w, "tamanho")
+        self.na("regular")
+        t = self.p.tela.prontas["tamanhos"]
+        self.assertEqual((t.vista[-1][0], t.lugar[0] + t.vista[-1][1]), ("baixo", meio(w, "tamanho")[0]))
+        self.p.tela.lugares["regular"] = (300, 64)  # encostada no alto: o menu abre embaixo
+        self.na("regular")
+        self.assertEqual((t.vista[-1][0], t.lugar[0] + t.vista[-1][1]), ("cima", meio(w, "tamanho")[0]))
+
     def test_o_nome_do_botao_some_quando_o_botao_some(self):
         w = self.na("regular")
         self.mouse[0] = meio(w, "raio")
@@ -468,47 +486,72 @@ class Janelas(unittest.TestCase):
     def test_a_engrenagem_abre_em_qualquer_forma_dentro_da_tela(self):
         for forma in FORMAS:
             w = self.na(forma)
-            clica(w if forma != "círculo" else self.p.tela.pronta("gaveta"), "engrenagem")
+            if forma == "círculo":  # a engrenagem dele está na gaveta, que o mouse abre
+                self.mouse[0] = (1866, 912)
+                self.na(forma), self.na(forma, depois=0.2)
+                w = self.p.tela.prontas["gaveta"]
+            clica(w, "engrenagem")
+            self.mouse[0] = (5, 5)
             self.na(forma)
             a = self.p.ajustes
             self.assertTrue(a.aparece, forma)
             self.assertTrue(a.lugar[0] >= 0 and a.lugar[1] >= 0 and a.lugar[2] <= 1920 and a.lugar[3] <= 1032, (forma, a.lugar))
             self.p.abre_ajustes()
         with mock.patch.object(rapido, "liga_falas") as liga:
-            evento(self.p.ajustes.falas)
+            clica(self.p.ajustes, "falas")
             liga.assert_called_once_with(True)
-        evento(self.p.ajustes.tamanhos["grande"])
+        clica(self.p.ajustes, ("tamanho", "grande"))
         self.assertEqual(rapido.tamanho, "grande")
+
+    def test_cada_lugar_das_configuracoes_faz_o_que_diz(self):
+        faz = {"liga_falas": "falas", "liga_leitura": "leitura", "troca_voz": "voz", "liga_fast": "fast", "muda_tamanho": "tamanho", "muda_modo": "modo",
+               "usa_empresa": "empresa", "muda_reserva": "reserva", "escolhe": ("modelo", "nivel")}  # fmt: skip
+        self.na("regular")
+        with mock.patch.object(rapido.Ajustes, "consulta"), mock.patch.object(rapido, "rodizio", rapido.Rodizio(["claude-code:haiku", "chatgpt:gpt-6-luna", "-antigravity:gemini-4-hydrogen-low"], [])), \
+             mock.patch.multiple(rapido, **{nome: mock.DEFAULT for nome in faz}) as trocados:  # fmt: skip
+            self.p.abre_ajustes()
+            a = self.p.ajustes
+            zonas = [z for z in a.quadro.zonas if z != "fechar"]
+            self.assertEqual({z if isinstance(z, str) else z[0] for z in zonas}, {n for v in faz.values() for n in ([v] if isinstance(v, str) else v)})
+            for zona in zonas:
+                clica(a, zona)
+                o_que, *qual = [zona] if isinstance(zona, str) else zona
+                nome = next(n for n, v in faz.items() if o_que == v or o_que in v and isinstance(v, tuple))
+                chamada = {"falas": mock.call(True), "leitura": mock.call(True), "voz": mock.call(), "fast": mock.call(True), "modelo": mock.call(qual[0], id=qual[1]) if len(qual) == 2 else None,
+                           "nivel": mock.call(qual[0], nivel=qual[1]) if len(qual) == 2 else None}.get(o_que, mock.call(*qual))  # fmt: skip
+                self.assertEqual(trocados[nome].call_args, chamada, zona)
+            clica(a, "fechar")
+            self.assertFalse(a.aparece)
 
     # ----------------------------------------------------------- painel do Anki
     def test_no_painel_a_fala_fica_ate_a_proxima(self):
         w = self.na("anki", ("fazendo", "Hiperglicemia e acidose"), ("resposta", MEDIA), ("ouvindo", ""))
-        self.assertEqual((w.nota["text"], self.lido(w.dizer), self.lido(w.ouvi)), ("Difícil", "Faltou a cetonemia, que fecha os três critérios.", "“Hiperglicemia e acidose”"))
-        nova = w.dizer["fg"]
+        self.assertEqual((w.quadro.textos["nota"], w.quadro.lido(), w.quadro.lido("ouvi")), ("Difícil", "Faltou a cetonemia, que fecha os três critérios.", "“Hiperglicemia e acidose”"))
+        nova = w.quadro.cores["fala.0"]
         self.na("anki", depois=60)
-        self.assertEqual(self.lido(w.dizer), "Faltou a cetonemia, que fecha os três critérios.")
-        self.assertNotEqual(w.dizer["fg"], nova, "mais apagada: já não é novidade")
+        self.assertEqual(w.quadro.lido(), "Faltou a cetonemia, que fecha os três critérios.")
+        self.assertNotEqual(w.quadro.cores["fala.0"], nova, "mais apagada: já não é novidade")
         self.na("anki", ("fazendo", "Doença de Graves"), ("resposta", "Bom. Igual à resposta do cartão."), ("ouvindo", ""))
-        self.assertEqual((w.nota["text"], self.lido(w.antes[0][1])), ("Bom", MEDIA), "a anterior desce")
+        self.assertEqual((w.quadro.textos["nota"], w.quadro.lido("antes0")), ("Bom", MEDIA), "a anterior desce")
         self.na("anki", ("ouvi", "Pancreatite aguda"))
-        self.assertEqual((w.titulo["text"], w.apoio["text"], self.lido(w.ouvi)), ("Ouvindo", rapido.CONTINUE, "“Pancreatite aguda”"), "mostra o que está ouvindo")
+        self.assertEqual((w.quadro.textos["titulo"], w.quadro.textos["apoio"], w.quadro.lido("ouvi")), ("Ouvindo", rapido.CONTINUE, "“Pancreatite aguda”"), "mostra o que está ouvindo")
 
     def test_painel_vazio_ensina_a_comecar(self):
         w = self.na("anki")
-        self.assertIn("modo rápido", self.lido(w.dizer))
+        self.assertIn("modo rápido", w.quadro.lido())
         rapido.ligeiro.set()
         self.na("anki")
-        self.assertIn("“avalia as minhas respostas”", self.lido(w.dizer))
+        self.assertIn("“avalia as minhas respostas”", w.quadro.lido())
         with mock.patch.object(rapido.avalia, "combinado", lambda: ["corrige"]):
             self.na("anki")
-            self.assertIn("Pode responder", self.lido(w.dizer))
+            self.assertIn("Pode responder", w.quadro.lido())
 
     def test_ouvir_esta_fala_ou_todas(self):
         w = self.na("anki", ("resposta", "Bom. Certo."), ("resposta", MEDIA))
         with mock.patch.object(rapido, "voz", NS(diz=mock.Mock(), nome="Francisca")), mock.patch.object(rapido, "liga_falas") as liga:
-            evento(w.ouvir)
+            clica(w, "ouvir")
             rapido.voz.diz.assert_called_once_with(MEDIA)
-            evento(w.sempre)
+            clica(w, "sempre")
             liga.assert_called_once_with(True)
 
     def test_com_outro_programa_na_frente_o_painel_da_lugar_ao_tamanho_de_antes(self):
