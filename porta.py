@@ -83,7 +83,7 @@ class Porta:
 
     def mostra(self) -> None:
         if self.forma:
-            # Em segundos inteiros, o sinal que gira fica parado: desenhar cada quadro atrasaria a carga, e com ela o "Ouvindo".
+            # Em segundos inteiros, o sinal que gira fica parado: durante a carga, o tempo do Python é dos imports, e não de desenhar quadros.
             self.tela.mostra(self.forma, self.cena(), 0.0, time.monotonic() // 1, self.tamanho)
 
     def atende(self) -> None:
