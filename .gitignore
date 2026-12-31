@@ -20,3 +20,7 @@ versao-anterior-*.zip
 
 # Amostras de vozes de terceiros, só para ouvir e escolher
 amostras-de-voz.html
+
+# O instalador montado (instalador/montar.ps1) e o que ele põe nesta pasta
+instalador/saida/
+/Ankidive.exe

@@ -1,10 +1,10 @@
 # Contexto do projeto
 
-> Para quem for continuar, pessoa ou IA. O que o programa faz e como usar está em `LEIA-ME.md`; aqui ficam o caminho até aqui, as decisões e os cuidados. Atualizado em 30/12/2026.
+> Para quem for continuar, pessoa ou IA. O que o programa faz e como usar está em `LEIA-ME.md`; aqui ficam o caminho até aqui, as decisões e os cuidados. Atualizado em 31/12/2026.
 
 ## Estado
 - Instalado e em uso todos os dias, em um notebook com Windows 11, 8 GB de memória (costuma ter perto de 1 GB livre) e tela de 1920 x 1080.
-- 353 testes automáticos passando (157 + 61 + 32 + 6 + 38 + 25 + 30 + 4).
+- 365 testes automáticos (157 + 61 + 32 + 6 + 38 + 25 + 30 + 4 + 12).
 - Repositório público no GitHub: `anki-dive` (antes `freefall-voz`). As cinco primeiras versões do histórico foram reconstruídas de cópias zip, porque o Git só entrou em 29/12/2026.
 
 ## Linha do tempo
@@ -21,6 +21,7 @@
 | 30/12 | leitura: a fala do cartão sai antes da nota, e a oclusão lê só a resposta | a fala saía em cima do cartão seguinte, e os de oclusão repetiam a pergunta |
 | 30/12 | desenho novo, com modo claro e escuro | reimaginou as telas e quis trocar de modo por um ícone |
 | 31/12 | o programa e o chamado por voz passam a ser "Ankidive" (`juizo.NOME`) | quis o mesmo nome da pasta e do repositório |
+| 31/12 | instalador com janela e `Ankidive.exe` com ícone | abrir por script e "liberar" ficava feio |
 
 ## Decisões da pessoa (não mudar sem perguntar)
 - Usar as assinaturas (ChatGPT, Claude, Antigravity), não API paga.
@@ -53,11 +54,14 @@
 - O servidor das ferramentas do Claude e do Antigravity (`agentes.Ponte`) só é importado se um deles for usado.
 - A janela aparece antes de o programa carregar (`porta.py`) e é a mesma até o fim: `rapido.assume` fica com ela. Ela é atendida entre um módulo e outro que o Python importa, na mesma linha de execução: em outra, o Python teria de revezar as duas. `porta.py` repete três regras pequenas do programa, e os testes comparam as duas versões.
 - Os botões do Anki são lidos só no rodapé da janela dele (`BottomWebView`). Se uma versão nova mudar esse nome, volta sozinho para a leitura da janela inteira.
+- O instalador é compilado com o csc e o WPF do próprio Windows: nada a baixar para montar. Empacotar tudo em um exe único (PyInstaller) ficou de fora: a `.venv` tem 197 MB, abriria mais devagar e antivírus costumam desconfiar.
+- O instalador só apaga pasta com a marca `instalado-pelo-ankidive.txt` e sem `.git`. Na pasta do projeto ele não toca em mais nada além do `Ankidive.exe`.
+- O Cua foi avaliado em 31/12/2026: não trocar o Freefall. Motivos e o menor experimento em `tarefas/2026-12-31-cua/avaliacao.md`.
 
 ## Como mexer sem atrapalhar
 - O pop-up pode estar aberto e em uso. Não encerrar: trabalhar em outra cópia (`git worktree`), testar e só então trazer para esta pasta. A versão nova vale quando a pessoa fecha e abre.
 - Nunca sobrescrever `motor.txt`, `ajustes.json` nem `chave.dat`: são as escolhas dela.
-- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py`, `teste_visual.py`, `teste_anki.py`, `teste_abertura.py` e `teste_tema.py`, cada um com `.venv\Scripts\python.exe`. Podem rodar juntos, menos o da voz, que pede o processador só para ele (cerca de 1 minuto no total).
+- Testes: `teste_rapido.py`, `teste_motores.py`, `teste_microfone.py`, `teste_voz.py`, `teste_visual.py`, `teste_anki.py`, `teste_abertura.py`, `teste_tema.py` e `teste_instalador.py` (depois de `instalador\montar.ps1`), cada um com `.venv\Scripts\python.exe`. Podem rodar juntos, menos o da voz, que pede o processador só para ele (cerca de 1 minuto no total).
 - Velocidade: `python benchmarks/mede.py NOME 3` e depois `--compara antes NOME`, com o computador quieto e uma medida por vez. Mudança que fica dentro da variação não entra.
 - Desenho: as janelas não saem em captura de tela. `python pranchas.py PASTA design` grava todas em PNG, nos dois modos, ao lado das imagens de referência.
 - Teste nenhum pode ligar o microfone, clicar, digitar, abrir janela ou mexer no Anki de verdade. As travas estão no começo de cada arquivo de teste.
@@ -86,8 +90,9 @@
 Transcrever a fala longa em partes sobrepostas, emendadas por uma palavra igual. Em falas de mais de 20 s, a espera no fim cairia de 2,74 para cerca de 1,5 s (simulado). O acerto ficou quase igual, mas a medida parou em 74 das 115 falas (contando dois-pontos como pontuação, 140 palavras erradas contra 136). O código e os testes estão no branch `rascunho-fala-longa`, que não deve ser juntado sem terminar essa medida. Falta também a pausa chamar `ouvido.esquece()`: o teste que cobra isso está no branch, e falha até lá.
 
 ## Instalar em outro computador
+O `Instalar-Ankidive.exe` faz os passos 1, 2 (com o reconhecedor reserva) e 5. À mão:
 1. Python 3.13 e `uv`. Nesta pasta: `uv venv --python 3.13` e `uv pip install -r dependencias.txt`.
-2. Modelo de voz e detector de fala: `ouvido.py` e `microfone.py` procuram os arquivos do BUA Dive em `%LOCALAPPDATA%\BUADive-Computer\voice-0.6`, conferem cada um e fazem o segundo nome em `.freefall\models`. Sem eles, vale o reconhecedor reserva, que se instala com `.venv\Scripts\freefall speech-model install parakeet:v3`.
+2. Modelo de voz e detector de fala: `ouvido.py` e `microfone.py` procuram os arquivos do BUA Dive em `%LOCALAPPDATA%\BUADive-Computer\voice-0.6`, conferem cada um e fazem o segundo nome em `.freefall\models`. Sem eles, vale o reconhecedor reserva, que se instala com `.venv\Scripts\python.exe -m freefall speech-model install parakeet:v3`.
 3. Os programas oficiais das assinaturas (Codex, Claude Code, Antigravity), já com o login feito.
 4. Para o Anki: o complemento AnkiMCP, na porta 3141.
 5. Atalho, iniciando na pasta do programa: `conhost.exe --headless "...\.venv\Scripts\python.exe" -X utf8 "...\abrir.pyw" --real`. Sem `--real`, só mostra o que faria.
