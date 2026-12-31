@@ -7,6 +7,7 @@ caminho: "nota" (só texto) ou "tela" (com foto). motivo: por que a nota rápida
 ia_s: dentro da nota, quanto foi espera pela IA. mouse_s: espera porque a pessoa mexeu no mouse ou no teclado.
 trocas, regras, letras: a memória da sessão. pop_mb e livre_mb: memória do pop-up e livre no computador.
 """
+import contextlib
 import csv
 import ctypes
 import os
@@ -40,7 +41,8 @@ def anota(**valores) -> None:
                 c.writerow(COLUNAS)
             c.writerow([f"{v:.2f}" if isinstance(v, float) else v for v in (linha.get(n, "") for n in COLUNAS)])
     except Exception as erro:
-        print(f"tempos: {type(erro).__name__}")
+        with contextlib.suppress(Exception):
+            print(f"tempos: {type(erro).__name__}")
 
 
 class _Processo(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS_EX
@@ -65,8 +67,13 @@ def guarda_registro(pasta: str) -> None:
         if not os.path.exists(ultimo) or not os.path.getsize(ultimo):
             return
         os.makedirs(antigos, exist_ok=True)
-        os.replace(ultimo, os.path.join(antigos, time.strftime("%Y%m%d-%H%M%S", time.localtime(os.path.getmtime(ultimo))) + ".log"))
+        nome = destino = os.path.join(antigos, time.strftime("%Y%m%d-%H%M%S", time.localtime(os.path.getmtime(ultimo))))
+        n = 1
+        while os.path.exists(destino + ".log"):
+            n, destino = n + 1, f"{nome}_{n + 1}"
+        os.rename(ultimo, destino + ".log")
         for velho in sorted(n for n in os.listdir(antigos) if n.endswith(".log"))[:-GUARDA]:
-            os.remove(os.path.join(antigos, velho))
+            with contextlib.suppress(OSError):  # um preso não impede os outros
+                os.remove(os.path.join(antigos, velho))
     except OSError:
-        pass  # sem o antigo, o programa abre do mesmo jeito
+        pass  # não deu para mover: abrir.pyw continua no mesmo arquivo

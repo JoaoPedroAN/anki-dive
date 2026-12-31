@@ -613,10 +613,14 @@ class Cerebro(Brain):
 
     async def _retoma(self, inicio: float) -> None:
         """A pessoa mexeu no mouse ou teclado: espera ela parar."""
+        if (fim := await self._after_interrupt(inicio)) is not None:
+            self.killswitch.trigger(fim[1])
+
+    async def _after_interrupt(self, start: float):
+        """A espera do Freefall, com o tempo dela anotado. No ChatGPT é ele mesmo quem chama."""
         antes = time.monotonic()
         try:
-            if (fim := await self._after_interrupt(inicio)) is not None:
-                self.killswitch.trigger(fim[1])
+            return await super()._after_interrupt(start)
         finally:
             self.mouse_s += time.monotonic() - antes
 

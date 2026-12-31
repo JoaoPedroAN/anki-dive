@@ -183,17 +183,26 @@ async def corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> RunR
     """Vira o cartão, pede a nota e aperta. None se o pedido precisa do caminho
     normal. `ao_dar_nota`: chamada logo depois de o botão ser apertado. `ler`: quem
     errou ouve também a resposta certa."""
-    global corrigindo
+    global corrigindo, motivo
     try:
         return await _corrige(cerebro, dito, tela, ao_dar_nota, voz, ler)
+    except Exception:
+        motivo = "erro"
+        raise
     finally:
         corrigindo = None
 
 
 async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> RunResult | None:
     global _virado, corrigindo, motivo
-    regras, motivo = combinado(), "não é resposta"
-    if not conversa.combinados() or cerebro.cfg.dry_run or not e_resposta(dito) or not anki.na_frente():
+    regras, motivo = combinado(), "sem regra"
+    if not conversa.combinados():
+        return None
+    motivo = "não é resposta"
+    if cerebro.cfg.dry_run or not e_resposta(dito):
+        return None
+    motivo = "fora do Anki"
+    if not anki.na_frente():
         return None
     lado, (marca, pergunta, certa) = await asyncio.gather(asyncio.to_thread(tela.lado), asyncio.to_thread(anki.dois_lados))
     cerebro.cartao = marca or None  # daqui em diante, nem a IA pela tela mexe em outro cartão

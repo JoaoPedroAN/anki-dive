@@ -11,6 +11,7 @@ from unittest import mock
 import avalia
 import motores
 import tempos
+import teste_abertura
 import teste_motores
 from conversa import conversa
 
@@ -63,6 +64,30 @@ class Arquivos(Medido):
         self.assertFalse((self.pasta / "ultimo.log").exists())
 
 
+    def test_dois_registros_do_mesmo_segundo_ficam_e_um_preso_nao_impede_a_limpeza(self):
+        for i in range(tempos.GUARDA + 4):
+            (self.pasta / "ultimo.log").write_text(str(i), "utf-8")
+            os.utime(self.pasta / "ultimo.log", (1_700_000_000 + i // 2,) * 2)
+            if i == 2:
+                preso = open(next((self.pasta / "registros").glob("*_2.log")))
+                self.addCleanup(preso.close)
+            tempos.guarda_registro(str(self.pasta))
+        lidos = [p.read_text("utf-8") for p in sorted((self.pasta / "registros").glob("*.log"))]
+        self.assertEqual(lidos, ["1", *map(str, range(4, tempos.GUARDA + 4))])
+
+    def test_registro_que_nao_da_para_mover_continua_em_vez_de_sumir(self):
+        (self.pasta / "registros").write_text("não é pasta")
+        (self.pasta / "ultimo.log").write_text("antes\n", "utf-8")
+        teste_abertura.shutil.copy(teste_abertura.AQUI / "abrir.pyw", self.pasta)
+        teste_abertura.shutil.copy(teste_abertura.AQUI / "tempos.py", self.pasta)
+        sem_a_trava = "import ctypes, runpy; ctypes.WinDLL = lambda *a, **k: type('', (), {'CreateMutexW': lambda *a: 1}); ctypes.get_last_error = lambda: 0; "
+        with self.assertRaises(AssertionError):
+            teste_abertura.em_outro_python(sem_a_trava + "runpy.run_path('abrir.pyw', run_name='__main__')", self.pasta)
+        texto = (self.pasta / "ultimo.log").read_text("utf-8")
+        self.assertTrue(texto.startswith("antes\n"), texto)
+        self.assertIn("No module named 'porta'", texto)
+
+
 class NoPrograma(Medido):
     """Pelo programa inteiro, com a IA de mentira."""
 
@@ -100,6 +125,36 @@ class NoPrograma(Medido):
         (li,) = self.linhas()
         self.assertEqual((li["caminho"], li["motivo"], li["fim"]), ("nota", "", "done"))
         self.assertGreaterEqual(float(li["ia_s"]), 0.18)
+
+    def test_a_espera_pelo_mouse_conta_em_toda_assinatura(self):
+        async def espera(cerebro, inicio):
+            await motores.asyncio.sleep(0.2)
+
+        for chatgpt in (False, True):
+            with mock.patch.object(motores.Brain, "_after_interrupt", espera):
+                async def pede(cerebro):
+                    await cerebro._after_interrupt(0)
+                original = motores.Cerebro._faz
+
+                async def faz(cerebro, pedido):
+                    await pede(cerebro)
+                    return await original(cerebro, pedido)
+
+                with mock.patch.object(motores.Cerebro, "_faz", faz):
+                    self.roda("Abra a calculadora", teste_motores.ABRE, foco=teste_motores.BUSCA, chatgpt=chatgpt)
+            self.assertGreaterEqual(float(self.linhas()[-1]["mouse_s"]), 0.18, chatgpt)
+
+    def test_motivo_diz_o_que_impediu(self):
+        cerebro, conta = teste_motores.NS(cfg=teste_motores.NS(dry_run=False)), lambda: motores.asyncio.run(avalia.corrige(cerebro, "Ceftriaxona", None, None, None, False))
+        conta()
+        self.assertEqual(avalia.motivo, "sem regra")
+        conversa.anota("Quando eu responder, dá a nota", "Combinado")
+        with mock.patch.object(avalia.anki, "na_frente", lambda: False):
+            conta()
+        self.assertEqual(avalia.motivo, "fora do Anki")
+        with mock.patch.object(avalia.anki, "na_frente", lambda: 1 / 0), self.assertRaises(ZeroDivisionError):
+            conta()
+        self.assertEqual(avalia.motivo, "erro")
 
     def test_uma_regra_com_outra_acao_aparece_como_motivo(self):
         """A suspeita principal: depois dela, todo cartão vai pela tela."""

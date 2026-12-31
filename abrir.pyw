@@ -82,9 +82,10 @@ def main() -> int:
 
         tempos.guarda_registro(AQUI)
         tempos.liga(AQUI)
-    except ImportError:
-        pass  # só mede: sem ele, o programa abre do mesmo jeito
-    sys.stdout = sys.stderr = open("ultimo.log", "w", encoding="utf-8", errors="replace")
+    except Exception:
+        pass  # só mede. Se o módulo estiver quebrado, o erro aparece na janela e no registro, como o de qualquer outro
+    # "a": o anterior já foi para registros/; se não deu para mover, continua nele em vez de apagar
+    sys.stdout = sys.stderr = open("ultimo.log", "a", encoding="utf-8", errors="replace")
     from porta import Porta  # só agora: se faltar um pedaço, o erro já vai para o registro
 
     porta = Porta("--real" in sys.argv, "--pausado" in sys.argv)
