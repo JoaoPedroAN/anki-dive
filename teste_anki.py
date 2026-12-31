@@ -499,6 +499,17 @@ class Lacuna(unittest.TestCase):
         for linha in (self.LINHA, ""):
             self.assertEqual(anki.texto(verso + linha, True, frente), "Febre\nDor")
 
+    def test_som_ou_desenho_em_uma_das_lacunas_manda_olhar_a_tela(self):
+        for linha in (self.LINHA, ""):
+            for outra in ("[sound:a.mp3]", "<svg></svg>", '<span style="display:none">x</span>'):
+                verso = self.FRENTE.replace("[...]", 'Paris</span> e <span class="cloze">' + outra) + linha
+                self.assertEqual(anki.texto(verso, True, self.FRENTE), "(imagem)", (linha, outra))
+
+    def test_outros_blocos_nao_colam_e_quebra_do_codigo_nao_e_linha(self):
+        for linha in (self.LINHA, ""):
+            for lacuna in ("10<hr>20", "10<blockquote>20</blockquote>", "10<h5>20</h5>", "10<section>20</section>", "<dl><dt>10</dt><dd>20</dd></dl>", "10\n20"):
+                self.assertEqual(anki.texto(self.FRENTE.replace("[...]", lacuna) + linha, True, self.FRENTE), "10 20", (linha, lacuna))
+
     def test_lacuna_vazia_nao_faz_a_frase_virar_resposta(self):
         for linha in (self.LINHA, ""):
             self.assertEqual(anki.texto(self.FRENTE.replace("[...]", " ") + linha, True, self.FRENTE), "", linha)

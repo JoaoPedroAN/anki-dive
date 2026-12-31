@@ -205,6 +205,7 @@ class _Texto(HTMLParser):
 
     PULA = {"badge", "extra-box", "source-line", "section-label", "extra", "tags", "hint"}
     BLOCO = {"div", "p", "br", "li", "tr", "h1", "h2", "h3", "h4", "ul", "ol", "table"}
+    SEPARA = {"td", "th", "hr", "blockquote", "h5", "h6", "section", "article", "dl", "dt", "dd", "pre", "figure"}  # só dentro da lacuna
     SEM_FIM = {"br", "img", "hr", "input", "meta", "link", "wbr", "source"}
 
     def __init__(self):
@@ -221,7 +222,7 @@ class _Texto(HTMLParser):
             self._junta(" (imagem) ")
         elif tag in self.BLOCO and not self.fora:
             self._junta("\n")
-        elif tag in ("td", "th") and self.na_lacuna and self.lacunas:
+        elif tag in self.SEPARA and self.na_lacuna and self.lacunas:
             self.lacunas[-1] += " "
         if tag in self.SEM_FIM:
             return
@@ -250,7 +251,7 @@ class _Texto(HTMLParser):
     def _junta(self, dados):
         self.partes.append(dados)
         if self.na_lacuna and self.lacunas:
-            self.lacunas[-1] += dados
+            self.lacunas[-1] += dados if dados == "\n" else re.sub(r"\s+", " ", dados)  # a quebra do código-fonte não é linha
 
 
 def _lido(html: str) -> _Texto:
@@ -270,8 +271,8 @@ def texto(html: str, resposta: bool = False, frente: str = "") -> str:
         if not "".join(linhas).replace("(imagem)", "").strip() and p.acima != _lido(frente).lacunas:
             lacunas = p.acima  # abaixo da linha só há extra, fonte ou imagem: a resposta é a lacuna, na frase de cima
         if lacunas:
-            if any("(imagem)" in la for la in lacunas):
-                return "(imagem)"  # só o texto dela seria meia resposta: quem corrige precisa ver a tela
+            if any("(imagem)" in la or not la.strip() for la in lacunas) and any(map(str.strip, lacunas)):
+                return "(imagem)"  # imagem, som ou desenho em alguma: só o texto seria meia resposta: quem corrige precisa ver a tela
             return "\n".join(limpa for li in "\n".join(lacunas).split("\n") if (limpa := " ".join(li.split())))
     linhas = [limpa for li in linhas if (limpa := " ".join(li.split()))]
     if resposta and frente and linhas and "(imagem)" in linhas[-1] and "\n".join(linhas) == texto(frente):
