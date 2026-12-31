@@ -82,6 +82,7 @@
 - `teste_motores.py` falha em uma área de trabalho invisível, porque lá o Windows não informa o lugar do mouse. Rodar na normal.
 
 ## Já oferecido, sem interesse (não oferecer de novo)
+- Testar ou trazer algo do Cua agora. A pessoa preferiu esperar amadurecer e rever Freefall, Cua e BUA Dive em 13/02/2027.
 - Baixar o modelo de voz maior (Cohere Transcribe 2, 1,4 GB). Está pesquisado em `LEIA-ME.md`.
 - Um passo separado só para responder o cartão em voz alta.
 - Ignorar voz distante nos modos rápido e total.

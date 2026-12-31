@@ -17,7 +17,7 @@ Invoke-Compilador "/out:$saida\Ankidive.exe", '/r:System.Windows.Forms.dll', "$P
 
 # Só o que está no Git entra: chave, ajustes e registros nunca. Testes, medidas e guias das IAs ficam de fora.
 $arquivos = git -C $projeto -c core.quotepath=off ls-files |
-    Where-Object { $_ -notmatch '^(teste_|benchmarks/|instalador/|tarefas/|pranchas\.py|AGENTS\.md|CLAUDE\.md|CONTEXTO-DO-PROJETO\.md|\.git)' }
+    Where-Object { $_ -notmatch '^(teste_|benchmarks/|instalador/|tarefas/|imagens/|README\.md|pranchas\.py|AGENTS\.md|CLAUDE\.md|CONTEXTO-DO-PROJETO\.md|\.git)' }
 if (-not ($arquivos -contains 'abrir.pyw')) { throw 'O Git não listou o programa.' }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $zip = Join-Path $saida 'programa.zip'
