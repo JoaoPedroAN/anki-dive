@@ -18,12 +18,12 @@ AQUI = Path(__file__).resolve().parent
 SAIDA = AQUI / "instalador" / "saida"
 INSTALADOR, ABRIDOR = SAIDA / "Instalar-Ankidive.exe", SAIDA / "Ankidive.exe"
 MARCA = "instalado-pelo-ankidive.txt"
-CHAVE = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AnkidiveTeste"
+CHAVE = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AnkidiveTeste-"
 
 
-def registrado() -> bool:
+def registrado(teste: Path) -> bool:
     try:
-        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE))
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, CHAVE + teste.name))
         return True
     except FileNotFoundError:
         return False
@@ -70,7 +70,7 @@ class Completo(EmPasta):
         r = self.instala(pasta)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.atalhos(), TODOS)
-        self.assertTrue(registrado())
+        self.assertTrue(registrado(self.t))
         python = pasta / ".venv" / "Scripts" / "python.exe"
         # As peças de verdade abrem na pasta nova, e o programa inteiro é importado de lá, sem abrir janela.
         r = subprocess.run([python, "-X", "utf8", "-c", "import rapido, porta; print(rapido.__file__)"], cwd=pasta, capture_output=True, text=True, encoding="utf-8")
@@ -83,16 +83,34 @@ class Completo(EmPasta):
         for nome, dado in escolhas.items():
             (pasta / nome).write_bytes(dado)
         (pasta / "rapido.py").write_text("velho", "utf-8")
+        with open(pasta / "termos.txt", "a", encoding="utf-8") as f:
+            f.write("\nxilofonina dipirona\n")
+        outra = self.lugares / "menu" / "Ankidive (simulado).lnk"
+        outra.unlink()
         self.assertEqual(self.instala(pasta).returncode, 0)
         self.assertEqual({n: (pasta / n).read_bytes() for n in escolhas}, escolhas, "atualizar não mexe nas escolhas")
         self.assertEqual((pasta / "rapido.py").read_bytes(), (AQUI / "rapido.py").read_bytes())
 
+        ensinadas = (pasta / "termos.txt").read_text("utf-8")
+        self.assertTrue(ensinadas.endswith("# Suas palavras\nxilofonina\n"), "a palavra ensinada fica, sem repetir as que já existem")
+        self.assertEqual(self.instala(pasta).returncode, 0)
+        self.assertEqual((pasta / "termos.txt").read_text("utf-8"), ensinadas, "atualizar de novo não acumula")
+        self.assertEqual(self.atalhos(), TODOS)
+
+        (pasta / "LEIA-ME.md").chmod(0o444)
+        (pasta / "foto.jpg").write_text("da pessoa")
+        em_uso = open(python.parent / "em-uso.txt", "w")  # noqa: SIM115
+        r = subprocess.run([INSTALADOR, "/silencioso", "/remover", pasta, "/teste", self.lugares], capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue((pasta / "Desinstalar.exe").exists() and registrado(self.t), "se falhar, dá para tentar de novo")
+        em_uso.close()
         alheio = self.lugares / "area" / "Outro.lnk"
         alheio.write_bytes(b"x")
         subprocess.run([pasta / "Desinstalar.exe", "/silencioso", "/teste", self.lugares], check=True)
-        self.assertTrue(espera(lambda: not pasta.exists()), "a pasta some")
+        self.assertTrue(espera(lambda: not (pasta / MARCA).exists()))
+        self.assertEqual([p.name for p in pasta.iterdir()], ["foto.jpg"], "só fica o que é da pessoa")
         self.assertEqual(self.atalhos(), {"area\\Outro.lnk"})
-        self.assertFalse(registrado())
+        self.assertFalse(registrado(self.t))
 
 
 class Cuidados(EmPasta):
@@ -106,7 +124,7 @@ class Cuidados(EmPasta):
         self.assertEqual(self.instala(projeto).returncode, 0)
         self.assertEqual(retrato(projeto), {**antes, "Ankidive.exe": ABRIDOR.read_bytes()})
         self.assertEqual(self.atalhos(), TODOS)
-        self.assertFalse(registrado(), "o Windows não oferece remover o projeto")
+        self.assertFalse(registrado(self.t), "o Windows não oferece remover o projeto")
 
     def test_pasta_com_outras_coisas(self):
         """Os arquivos vão para uma subpasta. Se ela também for de outra coisa, nada é tocado."""
@@ -127,7 +145,43 @@ class Cuidados(EmPasta):
         self.assertEqual(r.returncode, 1)
         self.assertIn("O Python não foi preparado".encode(), r.stderr)
         self.assertEqual(self.atalhos(), set(), "sem atalho para um programa pela metade")
-        self.assertTrue((pasta / MARCA).exists())
+        self.assertTrue((pasta / "Desinstalar.exe").exists() and registrado(self.t))
+        self.assertEqual(subprocess.run([INSTALADOR, "/silencioso", "/remover", pasta, "/teste", self.lugares]).returncode, 0)
+        self.assertFalse(pasta.exists())
+
+    def test_projeto_pela_metade_nao_passa_por_pronto(self):
+        falso = self.t / "falso"
+        falso.mkdir()
+        shutil.copy(Path(os.environ["WINDIR"]) / "System32" / "where.exe", falso / "uv.exe")
+        projeto = self.programa_de_mentira(self.t / "anki-dive")
+        (projeto / ".git").mkdir()
+        (projeto / ".venv" / "Scripts").mkdir(parents=True)
+        (projeto / ".venv" / "instalacao-incompleta.txt").touch()
+        (projeto / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
+        self.assertEqual(self.instala(projeto, PATH=str(falso)).returncode, 1)
+        self.assertEqual(self.atalhos(), set())
+
+    def test_atalho_de_outra_coisa_com_o_mesmo_nome_fica(self):
+        projeto = self.programa_de_mentira(self.t / "anki-dive")
+        (projeto / ".git").mkdir()
+        (projeto / ".venv" / "Scripts").mkdir(parents=True)
+        (projeto / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
+        (self.lugares / "area").mkdir(parents=True)
+        dele = self.lugares / "area" / "Ankidive.lnk"
+        subprocess.run(["powershell", "-NoProfile", "-Command", "$a = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DELE); $a.TargetPath = 'C:\\Windows\\notepad.exe'; $a.Save()"],
+                       check=True, env={**os.environ, "DELE": str(dele)})  # fmt: skip
+        antes = dele.read_bytes()
+        for _ in range(2):
+            self.assertEqual(self.instala(projeto).returncode, 0)
+        self.assertEqual(dele.read_bytes(), antes)
+        self.assertEqual(self.atalhos(), TODOS | {"area\\Ankidive 2.lnk"})
+
+    def test_lugares_que_nao_servem_dizem_por_que(self):
+        (self.t / "arquivo").write_text("x")
+        for pasta, motivo in ((self.t / "arquivo", "é um arquivo"), (self.t / ("a" * 110), "longo demais"), (self.t / "日本", "não aceita letras")):
+            r = self.instala(pasta)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(motivo, r.stderr.decode())
 
     def test_so_apaga_o_que_instalou(self):
         for nome, prepara in (("sem marca", lambda p: None), ("projeto", lambda p: ((p / ".git").mkdir(), (p / MARCA).write_text("x\na\nb\nc"))),
@@ -145,8 +199,8 @@ class Cuidados(EmPasta):
         fora.mkdir()
         (fora / "foto.jpg").write_text("da pessoa")
         pasta = self.programa_de_mentira(self.t / "x")
-        (pasta / MARCA).write_text(f"x\n{self.t}\n{self.t}\nAnkidiveTeste")
-        subprocess.run(["cmd", "/c", "mklink", "/J", pasta / "elo", fora], check=True, capture_output=True)
+        (pasta / MARCA).write_text(f"x\n{self.t}\n{self.t}\nAnkidiveTeste-elo\nabrir.pyw\nporta.py")
+        subprocess.run(["cmd", "/c", "mklink", "/J", pasta / "runs", fora], check=True, capture_output=True)
         self.assertEqual(subprocess.run([INSTALADOR, "/silencioso", "/remover", pasta, "/teste", self.lugares]).returncode, 0)
         self.assertFalse(pasta.exists())
         self.assertTrue((fora / "foto.jpg").exists())

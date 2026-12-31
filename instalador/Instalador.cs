@@ -34,6 +34,7 @@ class Falha : Exception { public Falha(string texto) : base(texto) { } }
 class Obra
 {
     public const string MARCA = "instalado-pelo-ankidive.txt", DESINSTALADOR = "Desinstalar.exe";
+    const string INCOMPLETA = @".venv\instalacao-incompleta.txt";  // existe enquanto as peças não estão todas lá
     const string UV = "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-pc-windows-msvc.zip";
     const string UV_CERTO = "acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c";
     const string REGISTRO = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\";
@@ -57,6 +58,11 @@ class Obra
         string aqui = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         for (string p = aqui; p != null; p = Path.GetDirectoryName(p))  // aberto de dentro do projeto: vale o projeto
             if (EhProjeto(p)) return p;
+        using (var k = Registry.CurrentUser.OpenSubKey(REGISTRO + "Ankidive"))  // já instalado em outro lugar: atualiza lá
+        {
+            string la = k == null ? null : k.GetValue("InstallLocation") as string;
+            if (la != null && EhPrograma(la)) return la;
+        }
         return Path.Combine(Var("LOCALAPPDATA"), @"Programs\Ankidive");
     }
 
@@ -69,13 +75,16 @@ class Obra
     {
         p = Path.GetFullPath(p);
         if (p.Length > 3) p = p.TrimEnd('\\');
+        if (File.Exists(p)) throw new Falha("Isto é um arquivo, e não uma pasta: " + p);
+        if (p.Length > 110) throw new Falha("O caminho dessa pasta é longo demais para o Windows. Escolha uma mais perto da raiz do disco.");
+        if (Encoding.Default.GetString(Encoding.Default.GetBytes(p)) != p) throw new Falha("O atalho do Windows não aceita letras desse caminho. Escolha outra pasta.\n\n" + p);
         if (p.Length > 3 && Livre(p)) return p;
         p = Path.Combine(p, "Ankidive");
         if (!Livre(p)) throw new Falha("A pasta " + p + " já existe e tem outras coisas. Escolha outra.");
         return p;
     }
 
-    public bool SoAtalhos { get { return EhProjeto(Pasta) && Existe(Pasta, @".venv\Scripts\python.exe"); } }
+    public bool SoAtalhos { get { return EhProjeto(Pasta) && Existe(Pasta, @".venv\Scripts\python.exe") && !Existe(Pasta, INCOMPLETA); } }
 
     public string[] Etapas
     {
@@ -98,6 +107,7 @@ class Obra
 
     public void Instala()
     {
+        parada = false;
         Pasta = Ajeita(Pasta);
         bool projeto = EhProjeto(Pasta), so = SoAtalhos, minha = !EhPrograma(Pasta) || Existe(Pasta, MARCA);
         if (!so && Aberto()) throw new Falha("O Ankidive está aberto. Feche o pop-up (✕) e tente de novo.");
@@ -105,14 +115,19 @@ class Obra
         AoComecar(n++);
         Directory.CreateDirectory(Pasta);
         // A marca vai antes de tudo: uma instalação interrompida também pode ser retomada ou removida.
-        if (minha && !projeto) File.WriteAllLines(Path.Combine(Pasta, MARCA), new[] { "O desinstalador só apaga pasta que tem este arquivo.", Area, Menu, Chave }, Encoding.UTF8);
+        if (minha && !projeto) File.WriteAllLines(Path.Combine(Pasta, MARCA), new[] { "O desinstalador só apaga pasta que tem este arquivo, e só o que está nesta lista.", Area, Menu, Chave }.Concat(DoPacote()), Encoding.UTF8);
         Extrai(projeto);
+        string exe = Path.Combine(Pasta, "Ankidive.exe");
+        if (Existe(Pasta, MARCA)) Registra(exe);  // já aqui: mesmo interrompida, a instalação pode ser removida pelo Windows
         if (!so)
         {
             AoComecar(n++);
             string uv = AchaUv();
             string python = Path.Combine(Pasta, @".venv\Scripts\python.exe");
-            if (!File.Exists(python)) Roda(uv, "venv --python 3.13 --allow-existing .venv", "O Python não foi preparado");
+            bool refaz = !File.Exists(python) || Existe(Pasta, INCOMPLETA);
+            Directory.CreateDirectory(Path.Combine(Pasta, ".venv"));
+            File.WriteAllText(Path.Combine(Pasta, INCOMPLETA), "");
+            if (refaz) Roda(uv, "venv --python 3.13 --allow-existing .venv", "O Python não foi preparado");
             AoComecar(n++);
             string lista = Path.Combine(Path.GetTempPath(), "ankidive-" + Guid.NewGuid().ToString("N") + ".txt");
             try
@@ -124,18 +139,17 @@ class Obra
             }
             finally { File.Delete(lista); }
             Roda(python, "-c \"import freefall, onnxruntime, numpy, PIL, sounddevice, win32gui, mcp\"", "Uma peça foi instalada, mas não abre");
+            File.Delete(Path.Combine(Pasta, INCOMPLETA));
             AoComecar(n++);
             if (!TemVoz()) Roda(python, "-m freefall speech-model install parakeet:v3", "O reconhecimento de voz não foi baixado");
         }
         AoComecar(n++);
-        string exe = Path.Combine(Pasta, "Ankidive.exe");
-        if (NaArea) Atalho(Path.Combine(Area, "Ankidive.lnk"), exe, "", "Abre o Ankidive");
+        if (NaArea) Atalho(Area, "Ankidive", exe, "", "Abre o Ankidive");
         if (NoMenu)
         {
-            Atalho(Path.Combine(Menu, "Ankidive.lnk"), exe, "", "Abre o Ankidive");
-            Atalho(Path.Combine(Menu, "Ankidive (simulado).lnk"), exe, "--simulado", "Só mostra o que faria");
+            Atalho(Menu, "Ankidive", exe, "", "Abre o Ankidive");
+            Atalho(Menu, "Ankidive (simulado)", exe, "--simulado", "Só mostra o que faria");
         }
-        if (Existe(Pasta, MARCA)) Registra(exe);
         AoComecar(n);
     }
 
@@ -148,8 +162,30 @@ class Obra
                 Olha();
                 string destino = Path.Combine(Pasta, e.FullName.Replace('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(destino));
+                string minhas = e.FullName == "termos.txt" && File.Exists(destino) ? File.ReadAllText(destino) : null;
+                if (File.Exists(destino)) File.SetAttributes(destino, FileAttributes.Normal);
                 e.ExtractToFile(destino, true);
+                if (minhas != null) Junta(destino, minhas);
             }
+    }
+
+    static IEnumerable<string> Palavras(string texto)
+    {
+        return texto.Split('\n').Where(l => !l.StartsWith("#")).SelectMany(l => l.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>As palavras que a pessoa ensinou ao corretor passam para a lista nova.</summary>
+    static void Junta(string lista, string antiga)
+    {
+        string nova = File.ReadAllText(lista);
+        var so = Palavras(antiga).Distinct().Except(Palavras(nova)).ToArray();
+        if (so.Length > 0) File.WriteAllText(lista, nova.TrimEnd() + "\n\n# Suas palavras\n" + string.Join(" ", so) + "\n", new UTF8Encoding(false));
+    }
+
+    static string[] DoPacote()
+    {
+        using (var z = new ZipArchive(Recurso("programa.zip"), ZipArchiveMode.Read))
+            return z.Entries.Select(e => e.FullName.Replace('/', '\\')).ToArray();
     }
 
     string AchaUv()
@@ -237,9 +273,15 @@ class Obra
 
     static dynamic Shell() { return Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); }
 
-    static void Atalho(string onde, string exe, string opcoes, string dica)
+    static string Destino(string atalho) { return (string)Shell().CreateShortcut(atalho).TargetPath; }
+
+    static void Atalho(string lugar, string nome, string exe, string opcoes, string dica)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(onde));
+        Directory.CreateDirectory(lugar);
+        string onde = Path.Combine(lugar, nome + ".lnk");
+        // Um atalho com este nome que abre outra coisa é da pessoa: fica, e o nosso ganha outro nome.
+        for (int i = 2; File.Exists(onde) && !Path.GetFileName(Destino(onde)).Equals("Ankidive.exe", StringComparison.OrdinalIgnoreCase); i++)
+            onde = Path.Combine(lugar, nome + " " + i + ".lnk");
         dynamic a = Shell().CreateShortcut(onde);
         a.TargetPath = exe;
         a.Arguments = opcoes;
@@ -274,19 +316,33 @@ class Obra
         if (Aberto()) throw new Falha("O Ankidive está aberto. Feche o pop-up (✕) e tente de novo.");
         string[] marca = File.ReadAllLines(Path.Combine(pasta, MARCA));
         string exe = Path.Combine(pasta, "Ankidive.exe");
-        if (marca.Length >= 4)
-        {
-            foreach (string l in new[] { Path.Combine(marca[1], "Ankidive.lnk"), Path.Combine(marca[2], "Ankidive.lnk"), Path.Combine(marca[2], "Ankidive (simulado).lnk") })
-                if (File.Exists(l) && string.Equals((string)Shell().CreateShortcut(l).TargetPath, exe, StringComparison.OrdinalIgnoreCase)) File.Delete(l);
-            using (var k = Registry.CurrentUser.OpenSubKey(REGISTRO + marca[3]))
-                if (k == null || !string.Equals(k.GetValue("InstallLocation") as string, pasta, StringComparison.OrdinalIgnoreCase)) marca[3] = "";
-            if (marca[3] != "") Registry.CurrentUser.DeleteSubKeyTree(REGISTRO + marca[3], false);
-        }
-        // A marca sai por último: se algo estiver em uso, dá para tentar de novo.
-        foreach (string f in Directory.GetFiles(pasta))
-            if (Path.GetFileName(f) != MARCA && Path.GetFileName(f) != "abrir.pyw" && Path.GetFileName(f) != "porta.py") Apaga(() => File.Delete(f));
-        foreach (string d in Directory.GetDirectories(pasta)) Apaga(() => ApagaPasta(d));
-        Apaga(() => ApagaPasta(pasta));
+        if (marca.Length < 4) throw new Falha("A lista do que foi instalado está incompleta. Nada foi apagado.\n\n" + pasta);
+        // Primeiro o que pode estar em uso. Se falhar, o desinstalador, o registro e a marca ainda estão lá para tentar de novo.
+        // Só sai o que o instalador pôs e o que o programa cria: um arquivo da pessoa fica, e a pasta também.
+        foreach (string d in new[] { ".venv", ".uv", "__pycache__", "runs" })
+            if (Directory.Exists(Path.Combine(pasta, d))) Apaga(() => ApagaPasta(Path.Combine(pasta, d)));
+        var ultimos = new[] { "abrir.pyw", "porta.py", DESINSTALADOR, MARCA };
+        foreach (string f in marca.Skip(4).Concat(DO_PROGRAMA).Except(ultimos)) Apaga(() => ApagaArquivo(pasta, f));
+        foreach (string lugar in new[] { marca[1], marca[2] })
+            if (Directory.Exists(lugar))
+                foreach (string l in Directory.GetFiles(lugar, "Ankidive*.lnk"))
+                    if (string.Equals(Destino(l), exe, StringComparison.OrdinalIgnoreCase)) File.Delete(l);
+        bool registrada;
+        using (var k = Registry.CurrentUser.OpenSubKey(REGISTRO + marca[3]))
+            registrada = marca[3] != "" && k != null && string.Equals(k.GetValue("InstallLocation") as string, pasta, StringComparison.OrdinalIgnoreCase);
+        if (registrada) Registry.CurrentUser.DeleteSubKeyTree(REGISTRO + marca[3], false);
+        foreach (string f in ultimos) Apaga(() => ApagaArquivo(pasta, f));
+        if (!Directory.EnumerateFileSystemEntries(pasta).Any()) Apaga(() => Directory.Delete(pasta));
+    }
+
+    static readonly string[] DO_PROGRAMA = { "ajustes.json", "motor.txt", "tecla.txt", "chave.dat", "ultimo.log", "modelos.json", "modelo.txt", "modelos-disponiveis.txt" };
+
+    static void ApagaArquivo(string pasta, string nome)
+    {
+        string f = Path.GetFullPath(Path.Combine(pasta, nome));
+        if (!f.StartsWith(pasta.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) || !File.Exists(f)) return;
+        File.SetAttributes(f, FileAttributes.Normal);
+        File.Delete(f);
     }
 
     static void ApagaPasta(string p)
@@ -347,7 +403,7 @@ class Janela
             if (!trabalhando) return;
             e.Cancel = true;
             if (remover != null) return;  // apagar leva segundos: melhor terminar
-            if (MessageBox.Show(w, "Parar a instalação? Dá para continuar depois, abrindo o instalador de novo.", "Ankidive", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            if (MessageBox.Show(w, "Parar a instalação? Dá para continuar depois, abrindo o instalador de novo.", "Ankidive", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && trabalhando)
                 Task.Run(() => obra.Para());
         };
         if (remover == null) TelaInicio(); else TelaRemover();
@@ -476,7 +532,7 @@ class Janela
 
     void TelaRemover()
     {
-        Mostra("", "Remover o Ankidive?", "Apaga o programa, as configurações, a chave salva e os registros que estão em:\n" + remover
+        Mostra("", "Remover o Ankidive?", "Apaga o programa, as configurações, a chave salva e os registros que estão em:\n" + remover + "\nOutros arquivos que você tenha posto nessa pasta ficam."
             + "\n\nO modelo de voz fica em " + Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? "", ".freefall") + ".");
         Botoes("Remover", async () =>
         {
@@ -538,6 +594,9 @@ static class Entrada
         string eu = Assembly.GetExecutingAssembly().Location, remover = valor("/remover");
         try
         {
+            if (remover == null)
+                foreach (string velho in Directory.GetFiles(Path.GetTempPath(), "Ankidive-remover-*.exe"))
+                    try { File.Delete(velho); } catch (Exception) { }  // ainda em uso: fica para a próxima
             if (remover == null && Path.GetFileName(eu).Equals(Obra.DESINSTALADOR, StringComparison.OrdinalIgnoreCase))
             {
                 // Um programa não apaga a si mesmo: quem remove é uma cópia, na pasta temporária.
@@ -556,7 +615,7 @@ static class Entrada
             {
                 obra.Area = Path.Combine(Path.GetFullPath(teste), "area");
                 obra.Menu = Path.Combine(Path.GetFullPath(teste), "menu");
-                obra.Chave = "AnkidiveTeste";
+                obra.Chave = "AnkidiveTeste-" + Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(teste)));
                 Obra.Trava += Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(teste)));  // uma por teste: podem rodar juntos
             }
             if (silencioso)

@@ -14,6 +14,13 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - Botões, da esquerda para a direita: raio (modo rápido), cadeado (permissão total), engrenagem, sol ou lua (modo claro ou escuro), setas (tamanho) e ✕. O nome de cada um aparece com o mouse em cima.
 - **Claro e escuro**: o sol leva ao modo claro, e a lua, ao escuro. A troca vale na hora em todas as janelas abertas, também durante uma tarefa, uma pergunta ou a pausa, e fica guardada. No círculo, e na barra que está mostrando uma fala, os botões aparecem quando o mouse para em cima. Quem nunca escolheu fica no escuro.
 
+## Instalar
+- `Instalar-Ankidive.exe` é um arquivo só. Em outro computador, instala tudo sem pedir administrador: o programa, o Python 3.13, as peças e, se faltar, o reconhecedor de voz reserva (670 MB). Aberto de dentro desta pasta, só coloca aqui o `Ankidive.exe` e cria os atalhos.
+- `Ankidive.exe` abre o pop-up agindo de verdade. Com `--simulado`, só mostra o que faria; com `--pausado`, abre sem ouvir.
+- Instalar por cima atualiza e mantém as escolhas e as palavras acrescentadas em `termos.txt`. Para remover: Configurações do Windows > Aplicativos > Ankidive. O desinstalador só apaga pasta que o instalador criou, nunca a do projeto, e deixa os outros arquivos que estiverem nela.
+- Os dois não têm assinatura digital, que é paga. Em arquivo baixado da internet, o Windows pode mostrar "O Windows protegeu o computador"; onde o Controle Inteligente de Aplicativos estiver ligado, ele pode bloquear.
+- Montar de novo, depois de mudar o programa: `powershell -ExecutionPolicy Bypass -File instalador\montar.ps1`. O resultado fica em `instalador\saida`, fora do Git.
+
 ## Tamanhos
 Clique nas setas, abra a engrenagem ou diga "modo círculo", "tamanho regular", "modo grande" ou "modo Anki". A escolha vale na próxima abertura, e cada tamanho guarda o lugar para onde foi arrastado.
 
@@ -163,6 +170,7 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - `abrir.pyw` é a entrada, que o atalho chama; `porta.py` mostra a janela "Carregando..." enquanto o resto carrega; `falar.ps1` abre o mesmo programa por um terminal.
 - `rapido.py` programa principal; `visual.py` janelas do pop-up (onde aparecem, o clique e o mouse); `pintura.py` peças do desenho; `tema.py` cores do modo claro e do escuro; `barra.py`, `circulo.py`, `painel.py`, `tamanhos.py` e `ajustes.py` desenho de cada janela; `pranchas.py` grava as telas em PNG, para conferir sem abrir nada; `atalhos.py` e `comandos.py` entendem as frases sem IA; `janelas.py` age no Windows; `anki.py` botões e texto do cartão; `microfone.py` abre o microfone e separa as falas; `ouvido.py` transforma a fala em texto; `avalia.py` corrige os cartões; `termos.py` e `termos.txt` consertam a grafia dos termos; `conversa.py` memória da sessão; `leitor.py` voz; `uso.py` consumo e lista de modelos; `modelos.py` nomes, ordem e quanto cada modelo pensa (`modelos.json` é a última lista).
 - `motores.py` ligação com o Freefall; `agentes.py` Claude e Antigravity; `juizo.py` regras locais; `olho.py` leitura do Windows; `confianca.py` só roda programa que ninguém mais pode trocar.
+- `instalador/` monta o instalador: `Instalador.cs` (o trabalho e a janela), `janela.xaml` (o desenho dela), `Abridor.cs` (o `Ankidive.exe`) e `icone.py` (o ícone, com as cores de `tema.py`).
 - `benchmarks/` mede o programa inteiro sempre do mesmo jeito (`python benchmarks/mede.py NOME 3`, com o Python do `.venv`), em uma área de trabalho invisível, com microfone, tela, IA e Anki de mentira. Os números e o que foi tentado estão em `benchmarks/BOTTLENECKS.md`.
 - `tecla.txt` (opcional) troca a tecla: Ctrl direito, Insert, Pause, Scroll Lock ou Menu. Sem ele, vale qualquer Ctrl, porque o notebook da pessoa só tem o esquerdo. `ultimo.log`: registro da última sessão, com o que foi ouvido e por que foi aceito ou recusado.
 - Todas as versões estão no Git (repositório público `anki-dive` no GitHub, antes `freefall-voz`). Decisões, cuidados e pendências para quem for continuar: `CONTEXTO-DO-PROJETO.md`.
@@ -202,8 +210,8 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - O nome do botão continuava escrito depois que uma fala tomava o lugar dele, com o mouse parado (visto no ensaio, antes de entrar em uso).
 
 ## Testes
-- `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`), `teste_microfone.py` (detector de fala real, sem abrir microfone), `teste_visual.py` (janelas de verdade, que nunca aparecem na tela), `teste_anki.py` (botões do Anki, com um Anki de mentira), `teste_abertura.py` (a abertura, a passagem da janela e a chave do Gemini, sempre inventada) e `teste_tema.py` (os dois modos completos e o contraste de cada letra, ícone e sinal).
-- São 352 testes (156 + 61 + 6 + 32 + 38 + 25 + 30 + 4). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
+- `.venv\Scripts\python.exe teste_rapido.py` (regras), `teste_motores.py` (Freefall real com tela, mouse e modelo falsos), `teste_voz.py` (reconhecedor real com gravações de `teste_audio`), `teste_microfone.py` (detector de fala real, sem abrir microfone), `teste_visual.py` (janelas de verdade, que nunca aparecem na tela), `teste_anki.py` (botões do Anki, com um Anki de mentira), `teste_abertura.py` (a abertura, a passagem da janela e a chave do Gemini, sempre inventada), `teste_tema.py` (os dois modos completos e o contraste de cada letra, ícone e sinal) e `teste_instalador.py` (instala, atualiza e remove de verdade em pastas temporárias; montar antes).
+- São 365 testes (157 + 61 + 6 + 32 + 38 + 25 + 30 + 4 + 12). Cada defeito acima tem o seu, e foi conferido que o teste cai se o defeito voltar.
 - Oito comandos no ruído imitado do Lark A1, pelo pop-up inteiro: 0,45 s da fala à ação, pior caso 0,52 s (28/12/2026, antes da otimização; não repetido depois dela).
 - Revisão de cartões inteira em tempo real, com a regra dita por voz, leitura simulada e ChatGPT Terra: 3 de 3 na última rodada, com respostas começando antes de a leitura acabar. Com Claude Haiku, sem leitura: 3 de 4. A que falhou foi o modelo de voz, que escreveu hipo onde foi dito hiper.
 - Feito também na tela de verdade, com janelas de teste: clicar, ditar, rolar, minimizar, trazer, fechar, trocar de aba e autorizar com o Ctrl (apertado por programa). E com as três IAs de verdade em uma tela falsa do Anki: regra por voz, comparação e nota.
@@ -213,4 +221,4 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - Não testado: o desenho novo no uso real, o atalho novo com o microfone, uma assinatura e o Anki de verdade, a chave verdadeira do Gemini na entrada nova, os quatro tamanhos, a pausa e a engrenagem com a voz da pessoa e no uso real, um segundo monitor, a escala do Windows diferente de 100%, o nível "extra" em cada modelo, a correção de cartões com a voz da pessoa e a coleção real do Anki, a leitura de verdade saindo pelo alto-falante durante uma resposta e a permissão total em um programa de verdade. Nas vozes sintéticas, "errei" sozinho acertou 3 de 8; "marca errei", 7 de 8; "de novo", 6 de 6.
 
 ## Remover
-Apagar esta pasta, a pasta `.freefall` do usuário (onde estão os modelos de voz) e os atalhos. O BUA Dive não é afetado.
+Se veio do instalador: Configurações do Windows > Aplicativos > Ankidive. Se não: apagar esta pasta, a pasta `.freefall` do usuário (onde estão os modelos de voz) e os atalhos. O BUA Dive não é afetado.
