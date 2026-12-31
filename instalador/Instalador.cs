@@ -26,7 +26,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Instalador do Ankidive")]
 [assembly: AssemblyProduct("Ankidive")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 class Falha : Exception { public Falha(string texto) : base(texto) { } }
 
@@ -312,7 +312,7 @@ class Obra
         {
             k.SetValue("DisplayName", "Ankidive");
             k.SetValue("DisplayIcon", exe);
-            k.SetValue("DisplayVersion", "1.0");
+            k.SetValue("DisplayVersion", "1.1");
             k.SetValue("InstallLocation", Pasta);
             k.SetValue("UninstallString", "\"" + remove + "\"");
             k.SetValue("NoModify", 1);
@@ -350,7 +350,7 @@ class Obra
         if (!Directory.EnumerateFileSystemEntries(pasta).Any()) Apaga(() => Directory.Delete(pasta));
     }
 
-    static readonly string[] DO_PROGRAMA = { "ajustes.json", "motor.txt", "tecla.txt", "chave.dat", "ultimo.log", "tempos.csv", "modelos.json", "modelo.txt", "modelos-disponiveis.txt" };
+    static readonly string[] DO_PROGRAMA = { "ajustes.json", "motor.txt", "tecla.txt", "chave.dat", "ultimo.log", "tempos.csv", "medir.txt", "modelos.json", "modelo.txt", "modelos-disponiveis.txt" };
 
     static void ApagaArquivo(string pasta, string nome)
     {

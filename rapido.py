@@ -44,6 +44,7 @@ import modelos
 import motores
 import ouvido
 import tema
+import tempos
 import uso
 import visual
 from agentes import fast, ligeiro, livre
@@ -338,6 +339,14 @@ def adianta(texto: str) -> None:
 
 def faz(acao: str, alvo) -> bool:
     """Faz aqui mesmo. False se não deu: aí o pedido segue o caminho normal."""
+    inicio = time.monotonic()
+    if not _faz(acao, alvo):
+        return False
+    tempos.anota(caminho="local", motivo=acao, fim="done", segundos=time.monotonic() - inicio, **tempos.da_fala(inicio))
+    return True
+
+
+def _faz(acao: str, alvo) -> bool:
     if acao == "pausar":
         pausa(True)
     elif acao == "modo":
@@ -726,6 +735,7 @@ async def transcreve(self, pcm: bytes, rate: int) -> str:
     inicio = time.monotonic()
     texto = await asyncio.to_thread(ouvido.transcreve, pcm, rate)
     print(f"transcrita em {time.monotonic() - inicio:.2f} s")
+    tempos.transcreveu(time.monotonic() - inicio)
     return texto
 
 

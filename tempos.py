@@ -1,29 +1,88 @@
-"""Uma linha em tempos.csv por pedido que foi para a IA: só números, horário, modelo e nomes de caminho. Nenhuma fala.
+"""Uma linha em tempos.csv por pedido: só números, horário, modelo e nomes de caminho. Nenhuma fala.
 
-Serve para descobrir por que o programa fica lento com o uso. Só mede: nada aqui muda o que o programa faz, e um erro
-ao medir nunca chega ao pedido. Desligado até `liga()`, que só abrir.pyw chama: os testes não escrevem no da pessoa.
+Serve para achar onde o tempo é gasto; `python benchmarks/sessao.py` resume. Só mede: nada aqui muda o que o programa
+faz, e um erro ao medir nunca chega ao pedido. Desligado para todo mundo: só liga com um arquivo medir.txt (vazio) na
+pasta do programa, e só por abrir.pyw. Os testes não escrevem no da pessoa.
 
-caminho: "nota" (só texto) ou "tela" (com foto). motivo: por que a nota rápida não valeu.
-ia_s: dentro da nota, quanto foi espera pela IA. mouse_s: espera porque a pessoa mexeu no mouse ou no teclado.
+caminho: "nota" (só texto), "tela" (com foto) ou "local" (sem IA). motivo: por que a nota rápida não valeu, ou o tipo da ação local.
+silencio_s: a espera que fechou a fala. transcrita_s: a transcrição (parte dela corre durante o silêncio).
+antes_s: de a pessoa se calar até o pedido começar. segundos: do começo ao fim do pedido. Os dois juntos são o que ela espera.
+ia_s: espera pela IA. preparo_s: na tela, foto e botões antes de a IA começar. acoes_s: na tela, cliques e digitação.
+No ChatGPT com tela, as três ficam em zero: quem conduz é o Freefall. mouse_s: espera porque a pessoa mexeu no mouse ou no teclado.
+rede_ms: abrir uma conexão com a empresa da assinatura, sem mandar nada, enquanto o pedido corre. Vazio: não deu ou não terminou.
 trocas, regras, letras: a memória da sessão. pop_mb e livre_mb: memória do pop-up e livre no computador.
 """
 import contextlib
 import csv
 import ctypes
 import os
+import socket
+import threading
 import time
 from ctypes import wintypes
 
-COLUNAS = ("quando", "sessao", "pedido", "aberto_min", "caminho", "motivo", "modelo", "fim", "segundos", "ia_s", "mouse_s",
-           "passos", "trocas", "regras", "letras", "pop_mb", "livre_mb")  # fmt: skip
+COLUNAS = ("quando", "sessao", "pedido", "aberto_min", "caminho", "motivo", "modelo", "fim", "silencio_s", "transcrita_s", "antes_s",
+           "segundos", "ia_s", "preparo_s", "acoes_s", "mouse_s", "rede_ms", "passos", "trocas", "regras", "letras", "pop_mb", "livre_mb")  # fmt: skip
 GUARDA = 20  # quantos registros antigos ficam
 
+LUGARES = {"claude-code": "api.anthropic.com", "chatgpt": "chatgpt.com", "antigravity": "www.google.com"}
+
 arquivo, comeco, sessao, pedidos = None, 0.0, "", 0
+fala: dict = {}  # a última fala fechada, até um pedido ficar com ela
+
+
+def ligada(pasta: str) -> bool:
+    return os.path.exists(os.path.join(pasta, "medir.txt"))
 
 
 def liga(pasta: str) -> None:
     global arquivo, comeco, sessao, pedidos
     arquivo, comeco, sessao, pedidos = os.path.join(pasta, "tempos.csv"), time.monotonic(), time.strftime("%Y%m%d-%H%M%S"), 0
+    fala.clear()
+    with contextlib.suppress(OSError):
+        with open(arquivo, encoding="utf-8") as f:
+            antigo = f.readline().strip() != ",".join(COLUNAS)
+        if antigo:  # colunas de uma versão anterior: guarda e começa outro
+            os.makedirs(os.path.join(pasta, "registros"), exist_ok=True)
+            os.rename(arquivo, os.path.join(pasta, "registros", f"tempos-ate-{sessao}.csv"))
+
+
+def calou(silencio: float) -> None:
+    """A fala fechou agora, depois de `silencio` segundos sem voz."""
+    if arquivo is not None:
+        fala.update(silencio_s=silencio, calou=time.monotonic() - silencio)
+
+
+def transcreveu(segundos: float) -> None:
+    if arquivo is not None:
+        fala["transcrita_s"] = segundos
+
+
+def da_fala(inicio: float) -> dict:
+    """O que veio antes do pedido que começou em `inicio`. Cada fala conta para um pedido só."""
+    f = dict(fala)
+    fala.clear()
+    if "calou" in f:
+        f["antes_s"] = max(0.0, inicio - f.pop("calou"))
+    return f
+
+
+def rede(modelo: str) -> dict:
+    """Mede a conexão em paralelo; o pedido não espera por ela."""
+    r: dict = {}
+    lugar = LUGARES.get(modelo.split(":")[0])
+    if arquivo is None or not lugar:
+        return r
+
+    def mede():
+        with contextlib.suppress(Exception):
+            inicio = time.monotonic()
+            socket.create_connection((lugar, 443), timeout=5).close()
+            r["rede_ms"] = round(1000 * (time.monotonic() - inicio))
+
+    with contextlib.suppress(Exception):
+        threading.Thread(target=mede, daemon=True).start()
+    return r
 
 
 def anota(**valores) -> None:

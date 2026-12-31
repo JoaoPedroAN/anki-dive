@@ -77,15 +77,17 @@ def main() -> int:
         ctypes.windll.user32.MessageBoxW(None, "O Ankidive já está aberto. Feche o pop-up antes de abrir outro.", "Ankidive", 0x40)
         return 1
     os.chdir(AQUI)
+    medindo = False
     try:
         import tempos
 
-        tempos.guarda_registro(AQUI)
-        tempos.liga(AQUI)
+        if medindo := tempos.ligada(AQUI):
+            tempos.guarda_registro(AQUI)
+            tempos.liga(AQUI)
     except Exception:
         pass  # só mede. Se o módulo estiver quebrado, o erro aparece na janela e no registro, como o de qualquer outro
-    # "a": o anterior já foi para registros/; se não deu para mover, continua nele em vez de apagar
-    sys.stdout = sys.stderr = open("ultimo.log", "a", encoding="utf-8", errors="replace")
+    # Medindo, o anterior já foi para registros/; se não deu para mover, continua nele em vez de apagar.
+    sys.stdout = sys.stderr = open("ultimo.log", "a" if medindo else "w", encoding="utf-8", errors="replace")
     from porta import Porta  # só agora: se faltar um pedaço, o erro já vai para o registro
 
     porta = Porta("--real" in sys.argv, "--pausado" in sys.argv)

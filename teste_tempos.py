@@ -13,6 +13,7 @@ import motores
 import tempos
 import teste_abertura
 import teste_motores
+from benchmarks import sessao
 from conversa import conversa
 
 
@@ -75,7 +76,59 @@ class Arquivos(Medido):
         lidos = [p.read_text("utf-8") for p in sorted((self.pasta / "registros").glob("*.log"))]
         self.assertEqual(lidos, ["1", *map(str, range(4, tempos.GUARDA + 4))])
 
+    def test_quem_baixa_nao_mede_nem_guarda_registro(self):
+        for liga in (False, True):
+            if liga:
+                (self.pasta / "medir.txt").write_text("")
+            (self.pasta / "ultimo.log").write_text("antes\n", "utf-8")
+            for nome in ("abrir.pyw", "tempos.py"):
+                teste_abertura.shutil.copy(teste_abertura.AQUI / nome, self.pasta)
+            (self.pasta / "porta.py").write_text("import tempos; print('medindo', tempos.arquivo is not None); 1/0", "utf-8")
+            sem_a_trava = "import ctypes, runpy; ctypes.WinDLL = lambda *a, **k: type('', (), {'CreateMutexW': lambda *a: 1}); ctypes.get_last_error = lambda: 0; "
+            with self.assertRaises(AssertionError):
+                teste_abertura.em_outro_python(sem_a_trava + "runpy.run_path('abrir.pyw', run_name='__main__')", self.pasta)
+            texto = (self.pasta / "ultimo.log").read_text("utf-8")
+            self.assertTrue(texto.startswith(f"medindo {liga}"), texto)
+            self.assertEqual((self.pasta / "registros").exists(), liga)
+            self.assertFalse((self.pasta / "tempos.csv").exists())
+
+    def test_desligado_nao_guarda_fala_nem_abre_conexao(self):
+        tempos.arquivo = None
+        with mock.patch.object(tempos.socket, "create_connection") as abre:
+            tempos.calou(1.0)
+            tempos.transcreveu(0.2)
+            self.assertEqual((tempos.da_fala(0), tempos.rede("claude-code:haiku")), ({}, {}))
+        abre.assert_not_called()
+
+    def test_a_espera_antes_do_pedido_conta_uma_vez_so(self):
+        tempos.liga(str(self.pasta))
+        tempos.transcreveu(0.2)
+        tempos.calou(1.0)
+        f = tempos.da_fala(tempos.time.monotonic() + 0.5)
+        self.assertEqual((f["silencio_s"], f["transcrita_s"]), (1.0, 0.2))
+        self.assertAlmostEqual(f["antes_s"], 1.5, 1)
+        self.assertEqual(tempos.da_fala(0), {})
+
+    def test_rede_lenta_ou_fora_do_ar_nao_segura_o_pedido(self):
+        tempos.liga(str(self.pasta))
+        for efeito in (lambda *a, **k: tempos.time.sleep(1), OSError):
+            with mock.patch.object(tempos.socket, "create_connection", side_effect=efeito):
+                antes = tempos.time.monotonic()
+                self.assertEqual(tempos.rede("claude-code:haiku"), {})
+                self.assertLess(tempos.time.monotonic() - antes, 0.3)
+
+    def test_colunas_antigas_ficam_guardadas_e_o_arquivo_recomeca(self):
+        (self.pasta / "tempos.csv").write_text("quando,sessao\n1,2\n", "utf-8")
+        tempos.liga(str(self.pasta))
+        tempos.anota(caminho="nota")
+        self.assertEqual(len(self.linhas()), 1)
+        (antigo,) = (self.pasta / "registros").glob("tempos-ate-*.csv")
+        self.assertIn("1,2", antigo.read_text("utf-8"))
+        tempos.liga(str(self.pasta))
+        self.assertEqual(len(self.linhas()), 1, "as mesmas colunas: continua")
+
     def test_registro_que_nao_da_para_mover_continua_em_vez_de_sumir(self):
+        (self.pasta / "medir.txt").write_text("")
         (self.pasta / "registros").write_text("não é pasta")
         (self.pasta / "ultimo.log").write_text("antes\n", "utf-8")
         teste_abertura.shutil.copy(teste_abertura.AQUI / "abrir.pyw", self.pasta)
@@ -99,7 +152,29 @@ class NoPrograma(Medido):
         super().setUp()
         conversa.esquece()
         self.addCleanup(conversa.esquece)
+        rede = mock.patch.object(tempos.socket, "create_connection")  # teste nenhum sai para a internet
+        rede.start()
+        self.addCleanup(rede.stop)
         tempos.liga(str(self.pasta))
+
+    def test_sem_ia_anota_so_o_tipo_da_acao(self):
+        for deu in (True, False):
+            with mock.patch.object(teste_motores.rapido, "_faz", lambda acao, alvo: deu):
+                self.assertEqual(teste_motores.rapido.faz("site", "segredo.com"), deu)
+        (li,) = self.linhas()
+        self.assertEqual((li["caminho"], li["motivo"], li["fim"]), ("local", "site", "done"))
+        self.assertNotIn("segredo", (self.pasta / "tempos.csv").read_text("utf-8"))
+
+    def test_as_etapas_da_tela_somam_o_pedido_e_o_resumo_sai(self):
+        self.roda("Abra a calculadora", teste_motores.ABRE, foco=teste_motores.BUSCA)
+        (li,) = self.linhas()
+        etapas = sum(float(li[c]) for c in ("ia_s", "preparo_s", "acoes_s"))
+        self.assertGreater(float(li["acoes_s"]), 0)
+        self.assertLessEqual(etapas, float(li["segundos"]) + 0.05)
+        saida = io.StringIO()
+        with mock.patch.object(sessao, "ARQUIVO", self.pasta / "tempos.csv"), contextlib.redirect_stdout(saida):
+            self.assertEqual(sessao.main(), 0)
+        self.assertIn("pela tela", saida.getvalue())
 
     def test_pedido_pela_tela_sem_nenhuma_fala_no_arquivo(self):
         conversa.anota("segredo falado antes", "resposta secreta")

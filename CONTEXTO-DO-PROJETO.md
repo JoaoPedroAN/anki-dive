@@ -35,6 +35,7 @@
 - As falas em voz alta são uma opção, desligada de fábrica.
 - O desenho é o das cinco telas que a pessoa reimaginou, guardadas em `design/`, fora do Git. Elas foram geradas por IA e se contradizem em alguns pontos.
 - O modo claro e o escuro trocam por um ícone, ao alcance em todas as formas. A escolha fica gravada; quem nunca escolheu fica no escuro.
+- Medição de tempos: ligada só no computador da pessoa (`medir.txt`, fora do Git) e desligada para quem baixa. Ela quer avaliar as sessões e achar os gargalos (31/12/2026).
 
 ## Decisões técnicas
 - "Freefall" é só a biblioteca de terceiros que o programa usa. O nome continua nos imports, em `.freefall` e nas variáveis `FREEFALL_*`: não trocar.

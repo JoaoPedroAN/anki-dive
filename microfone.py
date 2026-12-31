@@ -23,6 +23,7 @@ from comtypes import COMMETHOD, GUID, HRESULT
 
 import freefall.audio
 import ouvido
+import tempos
 from freefall.audio import local_speech, voice
 from freefall.audio.early import EarlyTranscriber
 from freefall.audio.vad import EnergyVAD, VADEvent
@@ -147,6 +148,7 @@ class Ouvinte:
         som, volume = self.utterance(), self.fortes[-1]
         self.desde += self.primeira() * JANELA / RATE
         self.fala, self.com_voz, self.fechada = [], False, True
+        tempos.calou(self.quieto * JANELA / RATE)
         print(f"fala de {len(som) / 2 / RATE:.1f} s, fechada com {self.quieto * JANELA / RATE:.1f} s de silêncio, volume {volume:.0f} dB, "
               f"baixado {-20 * math.log10(self.ganho):.0f} dB")  # fmt: skip
         return [VADEvent("end", som)]

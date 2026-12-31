@@ -8,6 +8,7 @@ Programa Python de voz para Windows, em uso diário.
 | Mudar código | `CONTEXTO-DO-PROJETO.md`: "Decisões da pessoa" e "Como mexer sem atrapalhar" |
 | Mudar uma janela ou cor | também "Decisões técnicas" no contexto |
 | Velocidade | `benchmarks/BOTTLENECKS.md` |
+| "Avalie a sessão" | rode `python benchmarks/sessao.py`; as colunas estão no começo de `tempos.py` |
 | Testes | "Testes" no `LEIA-ME.md` |
 
 Antes de editar: o pop-up pode estar aberto. Siga "Como mexer sem atrapalhar".

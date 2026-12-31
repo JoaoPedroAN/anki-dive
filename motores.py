@@ -431,18 +431,19 @@ class Cerebro(Brain):
         if self.agente is not None:
             await asyncio.to_thread(self.agente.fecha)
 
-    ia_s = mouse_s = 0.0  # para tempos.csv
+    ia_s = mouse_s = preparo_s = acoes_s = 0.0  # para tempos.csv
 
     async def _run(self, task: str) -> RunResult:
         """O pedido, com o tempo dele anotado."""
         inicio, r, letras, trocas, regras = time.monotonic(), None, len(conversa.texto()), len(conversa.trocas), len(conversa.regras)
-        self.ia_s, self.mouse_s, self.caminho = 0.0, 0.0, "nota"
+        self.ia_s = self.mouse_s = self.preparo_s = self.acoes_s = 0.0
+        self.caminho, antes, rede = "nota", tempos.da_fala(inicio), tempos.rede(self.provider.name)
         try:
             r = await self._faz(task)
             return r
         finally:
             tempos.anota(caminho=self.caminho, motivo=avalia_motivo() if self.caminho == "tela" else "", modelo=self.provider.name, fim=r.status if r else "interrompido",
-                         segundos=time.monotonic() - inicio, ia_s=self.ia_s, mouse_s=self.mouse_s, passos=(r and r.turns) or 0, trocas=trocas, regras=regras, letras=letras)  # fmt: skip
+                         segundos=time.monotonic() - inicio, ia_s=self.ia_s, preparo_s=self.preparo_s, acoes_s=self.acoes_s, mouse_s=self.mouse_s, **antes, **rede, passos=(r and r.turns) or 0, trocas=trocas, regras=regras, letras=letras)  # fmt: skip
 
     async def _faz(self, task: str) -> RunResult:
         global pedido
@@ -517,6 +518,7 @@ class Cerebro(Brain):
 
     async def _conduz(self, task: str) -> RunResult:
         self.task, inicio, r = task, self.clock.now(), RunResult("done")
+        comecou = time.monotonic()
         foto = asyncio.create_task(self.ring.wait_first(timeout=5.0))
         while not foto.done() and not self.killswitch.stopped:
             await asyncio.wait({foto}, timeout=0.05)
@@ -532,6 +534,8 @@ class Cerebro(Brain):
         partes = [contexto(), conversa.texto(), f'Spoken request: "{task}"' + (SIMULADO if self.cfg.dry_run else ""), await self._botoes()]
         texto = "\n".join(filter(None, partes))
         limite = LIMITE_LIVRE_S if agentes.livre.is_set() else LIMITE_S * modelos.demora(self.provider.name)
+        pediu = time.monotonic()
+        self.preparo_s = pediu - comecou
         agente = asyncio.create_task(self.agente.pede(texto, self.ring.newest().jpeg))
         travou, sinal = False, SEM_SINAL_S * modelos.folga(self.provider.name)
         self.agente.vivo = time.monotonic()
@@ -553,6 +557,7 @@ class Cerebro(Brain):
                 if fim.ok and fim.texto and agentes.IGNORADO not in fim.texto:
                     ao_falar(" ".join(fim.texto.split()))
         finally:
+            self.ia_s += max(0.0, time.monotonic() - pediu - self.acoes_s)
             ponte().maos = None
             agente.cancel()
             await asyncio.gather(agente, return_exceptions=True)
@@ -566,6 +571,13 @@ class Cerebro(Brain):
 
     async def lote(self, comandos: list[str], passo: int, inicio: float) -> tuple[str, list[bytes]]:
         """Executa as linhas de um agente pelas mesmas travas do Freefall."""
+        comecou = time.monotonic()
+        try:
+            return await self._lote(comandos, passo, inicio)
+        finally:
+            self.acoes_s += time.monotonic() - comecou
+
+    async def _lote(self, comandos: list[str], passo: int, inicio: float) -> tuple[str, list[bytes]]:
         antes, self.feedback = len(self.confirmed), []
         if self.interrupted.is_set():
             comandos = []  # planejadas antes de a pessoa mexer: olhar de novo
