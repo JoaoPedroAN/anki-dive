@@ -218,9 +218,11 @@ class _Texto(HTMLParser):
         if tag == "hr" and a.get("id") == "answer":
             self.partes, self.lacunas, self.acima = [], [], self.lacunas  # daqui para baixo é a resposta
         elif tag == "img" and not self.fora:
-            self.partes.append(" (imagem) ")
+            self._junta(" (imagem) ")
         elif tag in self.BLOCO and not self.fora:
-            self.partes.append("\n")
+            self._junta("\n")
+        elif tag in ("td", "th") and self.na_lacuna and self.lacunas:
+            self.lacunas[-1] += " "
         if tag in self.SEM_FIM:
             return
         escondido = re.search(r"display:\s*none", a.get("style") or "", re.I)
@@ -239,28 +241,38 @@ class _Texto(HTMLParser):
             if t == tag:
                 break
         if tag in self.BLOCO and not self.fora:
-            self.partes.append("\n")
+            self._junta("\n")
 
     def handle_data(self, dados):
         if not self.fora:
-            self.partes.append(dados)
-            if self.na_lacuna:
-                self.lacunas[-1] += dados
+            self._junta(dados)
+
+    def _junta(self, dados):
+        self.partes.append(dados)
+        if self.na_lacuna and self.lacunas:
+            self.lacunas[-1] += dados
+
+
+def _lido(html: str) -> _Texto:
+    p = _Texto()
+    p.feed(re.sub(r"\[(?:sound|anki:play)[^\]]*\]", " ", html))
+    p.close()
+    return p
 
 
 def texto(html: str, resposta: bool = False, frente: str = "") -> str:
     """O texto a ser lido. Na resposta de um cartão de lacunas, só as lacunas. `frente`: a
     pergunta, para não ler outra vez o que o verso repete dela sem marcar onde a resposta começa."""
-    html = re.sub(r"\[(?:sound|anki:play)[^\]]*\]", " ", html)
-    p = _Texto()
-    p.feed(html)
-    p.close()
-    if resposta and p.lacunas and 'id="answer"' not in html and "id=answer" not in html:
-        linhas = p.lacunas
-    else:
-        linhas = "".join(p.partes).split("\n")
-        if resposta and any(map(str.strip, p.acima)) and not re.search(r"\w", " ".join(linhas).replace("(imagem)", "")):
-            linhas = p.acima  # abaixo da linha só há extra, fonte ou imagem: a resposta é a lacuna, na frase de cima
+    p = _lido(html)
+    linhas = "".join(p.partes).split("\n")
+    if resposta:
+        lacunas = p.lacunas if 'id="answer"' not in html and "id=answer" not in html else []
+        if not "".join(linhas).replace("(imagem)", "").strip() and p.acima != _lido(frente).lacunas:
+            lacunas = p.acima  # abaixo da linha só há extra, fonte ou imagem: a resposta é a lacuna, na frase de cima
+        if lacunas:
+            if any("(imagem)" in la for la in lacunas):
+                return "(imagem)"  # só o texto dela seria meia resposta: quem corrige precisa ver a tela
+            return "\n".join(limpa for li in "\n".join(lacunas).split("\n") if (limpa := " ".join(li.split())))
     linhas = [limpa for li in linhas if (limpa := " ".join(li.split()))]
     if resposta and frente and linhas and "(imagem)" in linhas[-1] and "\n".join(linhas) == texto(frente):
         return "(imagem)"  # no verso só a imagem mudou

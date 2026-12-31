@@ -479,7 +479,38 @@ class Lacuna(unittest.TestCase):
 
     def test_sem_lacuna_ou_com_ela_so_de_imagem_continua_vazio(self):
         self.assertEqual(anki.texto("<div>Capital?</div>" + self.LINHA + self.EXTRA, True, "<div>Capital?</div>"), "")
-        self.assertEqual(self.verso(self.EXTRA, '<img src="x.png">'), "")
+        self.assertEqual(self.verso(self.EXTRA, '<img src="x.png">'), "(imagem)")
+
+    def test_imagem_em_qualquer_lacuna_manda_olhar_a_tela(self):
+        """Só o texto seria meia resposta, e "Paris" daria "bom"."""
+        for linha in (self.LINHA, ""):
+            for lacuna in ('Paris <img src="x.png">', 'Paris</span> e <span class="cloze"><img src="x.png">'):
+                self.assertEqual(anki.texto(self.FRENTE.replace("[...]", lacuna) + linha, True, self.FRENTE), "(imagem)", (linha, lacuna))
+
+    def test_linhas_da_lacuna_nao_se_colam(self):
+        for linha in (self.LINHA, ""):
+            for lacuna in ("10<br>20", "<div>10</div><div>20</div>", "<ul><li>10</li><li>20</li></ul>"):
+                self.assertEqual(anki.texto(self.FRENTE.replace("[...]", lacuna) + linha, True, self.FRENTE), "10\n20", (linha, lacuna))
+            self.assertEqual(anki.texto(self.FRENTE.replace("[...]", "<table><tr><td>10</td><td>20</td></tr></table>") + linha, True, self.FRENTE), "10 20")
+
+    def test_lacuna_igual_a_uma_linha_da_pergunta_nao_some(self):
+        frente = '<div>Febre</div><div>Sinais: <span class="cloze">[...]</span> e <span class="cloze">[...]</span></div>'
+        verso = frente.replace("[...]", "Febre", 1).replace("[...]", "Dor")
+        for linha in (self.LINHA, ""):
+            self.assertEqual(anki.texto(verso + linha, True, frente), "Febre\nDor")
+
+    def test_lacuna_vazia_nao_faz_a_frase_virar_resposta(self):
+        for linha in (self.LINHA, ""):
+            self.assertEqual(anki.texto(self.FRENTE.replace("[...]", " ") + linha, True, self.FRENTE), "", linha)
+
+    def test_a_dica_nao_vira_resposta(self):
+        frente = self.FRENTE.replace("[...]", "[país europeu]")
+        self.assertEqual(anki.texto(frente + self.LINHA + '<img src="x.png">', True, frente), "(imagem)")
+        self.assertEqual(anki.texto(frente + self.LINHA + self.EXTRA, True, frente), "")
+
+    def test_simbolo_abaixo_da_linha_e_lacuna_sem_fim(self):
+        self.assertEqual(self.verso("<div>↑</div>"), "↑")
+        self.assertEqual(anki.texto('a <span class="cloze">b' + self.LINHA + "resposta", True, "a"), "resposta")
 
 
 if __name__ == "__main__":
