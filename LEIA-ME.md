@@ -3,7 +3,7 @@
 Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui mesmo, sem IA. Nos outros, quem decide os passos são as assinaturas (ChatGPT, Claude, Antigravity), sem chave de API.
 
 ## Uso
-- Atalhos na Área de Trabalho: "Freefall Voz (REAL)" age de verdade; "Freefall Voz (simulado)" só mostra o que faria.
+- Atalhos na Área de Trabalho: "Anki Dive (REAL)" age de verdade; "Anki Dive (simulado)" só mostra o que faria.
 - A janela aparece em menos de 1 s, com "Carregando...", já no modo claro ou escuro escolhido, e dá para pausar ou fechar. O pop-up começa a ouvir sozinho em 2 a 3 s. ✕ fecha.
 - **Pausar** (botão na barra) vale a qualquer momento: ouvindo, depois de falar, no meio de uma tarefa, com uma pergunta na tela ou durante a leitura. Desliga o microfone, para o que estiver sendo feito em até 1 s e esquece o que foi dito, porque podia ser conversa com outra pessoa. **Voltar** retoma.
 - Toque curto no Ctrl, sozinho (serve o esquerdo ou o direito): também pausa e retoma, menos em dois casos. Numa pergunta, autoriza; durante a leitura, cala. Ctrl+C, Ctrl+clique e zoom não contam.
