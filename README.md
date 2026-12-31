@@ -96,3 +96,7 @@ Os detalhes estão em [Privacidade](LEIA-ME.md#privacidade), no manual.
 - [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT): ideias reescritas aqui, como os comandos sem IA e a lista numerada dos botões.
 
 Projeto independente, sem ligação com o Anki, a OpenAI, a Anthropic, o Google ou a Microsoft. As imagens saem do próprio programa, com exemplos inventados.
+
+## Licença
+
+[MIT](LICENSE): pode usar, copiar e modificar, desde que mantenha o aviso com o nome do autor.
