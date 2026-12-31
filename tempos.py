@@ -7,7 +7,7 @@ pasta do programa, e só por abrir.pyw. Os testes não escrevem no da pessoa.
 caminho: "nota" (só texto), "tela" (com foto) ou "local" (sem IA). motivo: por que a nota rápida não valeu, ou o tipo da ação local.
 silencio_s: a espera que fechou a fala. transcrita_s: a transcrição (parte dela corre durante o silêncio).
 antes_s: de a pessoa se calar até o pedido começar. segundos: do começo ao fim do pedido. Os dois juntos são o que ela espera.
-ia_s: espera pela IA. preparo_s: na tela, foto e botões antes de a IA começar. acoes_s: na tela, cliques e digitação.
+ia_s: espera pela IA. preparo_s: na tela, foto e botões antes de a IA começar. acoes_s: na tela, cliques, digitação e a espera por uma autorização.
 No ChatGPT com tela, as três ficam em zero: quem conduz é o Freefall. mouse_s: espera porque a pessoa mexeu no mouse ou no teclado.
 rede_ms: abrir uma conexão com a empresa da assinatura, sem mandar nada, enquanto o pedido corre. Vazio: não deu ou não terminou.
 trocas, regras, letras: a memória da sessão. pop_mb e livre_mb: memória do pop-up e livre no computador.
@@ -28,6 +28,7 @@ GUARDA = 20  # quantos registros antigos ficam
 LUGARES = {"claude-code": "api.anthropic.com", "chatgpt": "chatgpt.com", "antigravity": "www.google.com"}
 
 arquivo, comeco, sessao, pedidos = None, 0.0, "", 0
+acabou = 0.0  # quando terminou o último pedido
 fala: dict = {}  # a última fala fechada, até um pedido ficar com ela
 
 
@@ -39,12 +40,16 @@ def liga(pasta: str) -> None:
     global arquivo, comeco, sessao, pedidos
     arquivo, comeco, sessao, pedidos = os.path.join(pasta, "tempos.csv"), time.monotonic(), time.strftime("%Y%m%d-%H%M%S"), 0
     fala.clear()
-    with contextlib.suppress(OSError):
+    antigo = False
+    try:
         with open(arquivo, encoding="utf-8") as f:
             antigo = f.readline().strip() != ",".join(COLUNAS)
         if antigo:  # colunas de uma versão anterior: guarda e começa outro
             os.makedirs(os.path.join(pasta, "registros"), exist_ok=True)
             os.rename(arquivo, os.path.join(pasta, "registros", f"tempos-ate-{sessao}.csv"))
+    except OSError:
+        if antigo:
+            arquivo = None  # aberto em outro programa: melhor não medir desta vez do que misturar as colunas
 
 
 def calou(silencio: float) -> None:
@@ -63,7 +68,7 @@ def da_fala(inicio: float) -> dict:
     f = dict(fala)
     fala.clear()
     if "calou" in f:
-        f["antes_s"] = max(0.0, inicio - f.pop("calou"))
+        f["antes_s"] = max(0.0, inicio - max(f.pop("calou"), acabou))  # dita durante outro pedido: só conta depois dele
     return f
 
 
@@ -86,9 +91,10 @@ def rede(modelo: str) -> dict:
 
 
 def anota(**valores) -> None:
-    global pedidos
+    global pedidos, acabou
     if arquivo is None:
         return
+    acabou = time.monotonic()
     try:
         pedidos += 1
         pop, livre = memoria()

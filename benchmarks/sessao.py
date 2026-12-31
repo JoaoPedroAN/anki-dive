@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 ARQUIVO = Path(__file__).resolve().parent.parent / "tempos.csv"
-ETAPAS = (("antes_s", "fechar e entender a fala"), ("ia_s", "IA e internet"), ("preparo_s", "foto e botões"), ("acoes_s", "cliques e digitação"), ("mouse_s", "espera pelo mouse"))
+ETAPAS = (("antes_s", "fechar e entender a fala"), ("ia_s", "IA e internet"), ("preparo_s", "foto e botões"), ("acoes_s", "cliques, digitação e autorização"))
+FALHOU = ("error", "stopped", "timeout", "interrompido")
 CAMINHOS = {"local": "sem IA", "nota": "nota rápida", "tela": "pela tela"}
 
 
@@ -28,7 +29,7 @@ def meio(valores) -> str:
 
 
 def resumo(linhas: list[dict]) -> list[str]:
-    bons = [li for li in linhas if li["fim"] == "done"]
+    bons = [li for li in linhas if li["fim"] not in FALHOU]
     if not bons:
         return ["nenhum pedido completo"]
     dito = [f"{len(linhas)} pedidos em {n(linhas[-1], 'aberto_min'):.0f} min, {len(linhas) - len(bons)} interrompidos ou com erro", "", "Da pessoa se calar até o resultado (mediana):"]
@@ -39,11 +40,13 @@ def resumo(linhas: list[dict]) -> list[str]:
     total = sum(map(espera, bons)) or 1
     dito += ["", "Onde o tempo foi:"]
     partes = [(sum(n(li, c) for li in bons), nome) for c, nome in ETAPAS]
-    # A espera pelo mouse acontece dentro das ações: não conta duas vezes.
-    contado = sum(v for v, nome in partes if nome != "espera pelo mouse")
-    for valor, nome in sorted([*partes, (max(0.0, total - contado), "resto (tempo para ver a resposta, botões do Anki)")], reverse=True):
+    inteiros = [li for li in bons if li["caminho"] == "tela" and not n(li, "ia_s")]  # no ChatGPT com tela, as etapas não saem
+    partes.append((sum(n(li, "segundos") for li in inteiros), "pela tela, sem divisão (IA, foto e cliques juntos)"))
+    for valor, nome in sorted([*partes, (max(0.0, total - sum(v for v, _ in partes)), "resto (tempo para ver a resposta, botões do Anki)")], reverse=True):
         if valor:
             dito.append(f"  {100 * valor / total:>3.0f}%  {valor:>6.0f} s  {nome}")
+    if mouse := sum(n(li, "mouse_s") for li in bons):
+        dito.append(f"  (dentro disso, {mouse:.0f} s esperando a pessoa largar o mouse ou o teclado)")
     motivos = collections.Counter(li["motivo"] or "sem motivo" for li in bons if li["caminho"] == "tela")
     if motivos:
         dito += ["", "Por que foi pela tela: " + ", ".join(f"{m} ({q})" for m, q in motivos.most_common())]
@@ -78,7 +81,7 @@ def main(comeca: str = "") -> int:
         print(f"\n=== {s[6:8]}/{s[4:6]}/{s[:4]} {s[9:11]}:{s[11:13]}", *resumo(sessoes[s]), sep="\n")
     print("\nSessões (nota rápida, pela tela, quantos pela tela):")
     for s, linhas in list(sessoes.items())[-10:]:
-        nota, tela = ([espera(li) for li in linhas if li["caminho"] == c and li["fim"] == "done"] for c in ("nota", "tela"))
+        nota, tela = ([espera(li) for li in linhas if li["caminho"] == c and li["fim"] not in FALHOU] for c in ("nota", "tela"))
         print(f"  {s[6:8]}/{s[4:6]} {s[9:11]}:{s[11:13]}  {meio(nota):>7}  {meio(tela):>7}  {len(tela)} de {len(linhas)}")
     return 0
 

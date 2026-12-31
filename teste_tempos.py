@@ -3,6 +3,7 @@ import contextlib
 import csv
 import io
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,7 +23,7 @@ class Medido(unittest.TestCase):
         pasta = tempfile.TemporaryDirectory()
         self.addCleanup(pasta.cleanup)
         self.pasta = Path(pasta.name)
-        for nome in ("arquivo", "comeco", "sessao", "pedidos"):
+        for nome in ("acabou", "arquivo", "comeco", "sessao", "pedidos"):
             self.addCleanup(setattr, tempos, nome, getattr(tempos, nome))
 
     def linhas(self):
@@ -108,6 +109,26 @@ class Arquivos(Medido):
         self.assertEqual((f["silencio_s"], f["transcrita_s"]), (1.0, 0.2))
         self.assertAlmostEqual(f["antes_s"], 1.5, 1)
         self.assertEqual(tempos.da_fala(0), {})
+
+    def test_fala_dita_durante_outro_pedido_so_conta_depois_dele(self):
+        tempos.liga(str(self.pasta))
+        tempos.calou(5.0)
+        tempos.anota(caminho="tela")
+        self.assertLess(tempos.da_fala(tempos.time.monotonic())["antes_s"], 0.5)
+
+    def test_colunas_antigas_presas_em_outro_programa_nao_se_misturam(self):
+        (self.pasta / "tempos.csv").write_text("quando,sessao\n1,2\n", "utf-8")
+        with open(self.pasta / "tempos.csv"):
+            tempos.liga(str(self.pasta))
+        tempos.anota(caminho="nota")
+        self.assertEqual((self.pasta / "tempos.csv").read_text("utf-8"), "quando,sessao\n1,2\n")
+
+    def test_resumo_nao_chama_a_ia_de_resto_nem_passa_do_total(self):
+        base = dict(quando="2026-01-01 10:00:00", aberto_min="1", motivo="", antes_s="1", segundos="9")
+        dito = "\n".join(sessao.resumo([base | dict(caminho="tela", fim="asked", mouse_s="4"), base | dict(caminho="tela", fim="done", ia_s="5", acoes_s="4", mouse_s="3")]))
+        self.assertIn("0 interrompidos", dito)
+        self.assertIn("45%       9 s  pela tela, sem divisão", dito)
+        self.assertEqual(sum(int(x) for x in re.findall(r"(\d+)%  ", dito)), 100)
 
     def test_rede_lenta_ou_fora_do_ar_nao_segura_o_pedido(self):
         tempos.liga(str(self.pasta))

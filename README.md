@@ -88,7 +88,7 @@ Os detalhes estão em [Privacidade](LEIA-ME.md#privacidade), no manual.
 
 ## Para quem quer mexer no código
 
-É Python 3.13, com 365 testes automáticos. Comece por [CONTEXTO-DO-PROJETO.md](CONTEXTO-DO-PROJETO.md), que tem as decisões e a instalação à mão. O instalador é montado por [instalador/montar.ps1](instalador/montar.ps1), só com o que já vem no Windows.
+É Python 3.13, com quase 400 testes automáticos. Comece por [CONTEXTO-DO-PROJETO.md](CONTEXTO-DO-PROJETO.md), que tem as decisões e a instalação à mão. O instalador é montado por [instalador/montar.ps1](instalador/montar.ps1), só com o que já vem no Windows.
 
 ## Créditos
 
