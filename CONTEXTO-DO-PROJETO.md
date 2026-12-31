@@ -4,7 +4,7 @@
 
 ## Estado
 - Instalado e em uso todos os dias, em um notebook com Windows 11, 8 GB de memória (costuma ter perto de 1 GB livre) e tela de 1920 x 1080.
-- 352 testes automáticos passando (156 + 61 + 32 + 6 + 38 + 25 + 30 + 4).
+- 353 testes automáticos passando (157 + 61 + 32 + 6 + 38 + 25 + 30 + 4).
 - Repositório público no GitHub: `anki-dive` (antes `freefall-voz`). As cinco primeiras versões do histórico foram reconstruídas de cópias zip, porque o Git só entrou em 29/12/2026.
 
 ## Linha do tempo

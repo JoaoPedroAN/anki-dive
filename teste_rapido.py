@@ -526,13 +526,13 @@ class SemIA(Escuta):
 
     def test_o_nome_do_jeito_que_o_reconhecedor_escreve(self):
         """Escritas medidas com o reconhecedor de verdade. O nome antigo não chama mais."""
-        for nome in ("Ankidive", "Anki Dive", "AnkiDive", "Ankidiv", "Ankediv", "Ank Dive", "Anki-dive", "Anqui dáivi", "Oi Ankidive"):
+        for nome in ("Ankidive", "Anki Dive", "AnkiDive", "Ankidiv", "Ankediv", "Ank Dive", "Anki-dive", "Anqui dáivi", "Anki, dive", "Oi, Ankidive", "Oi Ankidive"):
             with self.subTest(nome):
                 self.assertTrue(juizo.CHAMADO.fullmatch(nome + "."))
                 self.assertEqual(atalhos.entende(f"{nome}, mostra a resposta."), atalhos.entende("Mostra a resposta."))
                 self.assertEqual(atalhos.entende(f"{nome}, pausa."), ("pausar", ""))
                 self.assertTrue(juizo.e_pedido(f"{nome}, aquele outro baralho"))
-        for outra in ("Anki", "Anki, mostra a resposta", "Anki dividido em baralhos", "Anquilose", "BUA Dive", "Freefall, aquele outro baralho", "Vi o Ankidive ontem"):
+        for outra in ("Anki", "Anki, mostra a resposta", "Anki dividido em baralhos", "Anki, dívida externa", "Anki, divide em dois", "Anki, diva", "Anquilose", "BUA Dive", "Freefall, aquele outro baralho", "Vi o Ankidive ontem"):
             with self.subTest(outra):
                 self.assertIsNone(juizo.CHAMADO.match(outra))
         self.assertEqual(ouvido.arruma("Anke dive, abre o Ankey e o bu a dive"), "Ankidive, abre o Anki e o BUA Dive")
