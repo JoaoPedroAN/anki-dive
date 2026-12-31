@@ -139,9 +139,9 @@ class Obra
             }
             finally { File.Delete(lista); }
             Roda(python, "-c \"import freefall, onnxruntime, numpy, PIL, sounddevice, win32gui, mcp\"", "Uma peça foi instalada, mas não abre");
-            File.Delete(Path.Combine(Pasta, INCOMPLETA));
             AoComecar(n++);
             if (!TemVoz()) Roda(python, "-m freefall speech-model install parakeet:v3", "O reconhecimento de voz não foi baixado");
+            File.Delete(Path.Combine(Pasta, INCOMPLETA));
         }
         AoComecar(n++);
         if (NaArea) Atalho(Area, "Ankidive", exe, "", "Abre o Ankidive");
@@ -162,11 +162,18 @@ class Obra
                 Olha();
                 string destino = Path.Combine(Pasta, e.FullName.Replace('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(destino));
-                string minhas = e.FullName == "termos.txt" && File.Exists(destino) ? File.ReadAllText(destino) : null;
+                string minhas = e.FullName == "termos.txt" && File.Exists(destino) ? Le(destino) : null;
                 if (File.Exists(destino)) File.SetAttributes(destino, FileAttributes.Normal);
                 e.ExtractToFile(destino, true);
                 if (minhas != null) Junta(destino, minhas);
             }
+    }
+
+    /// <summary>Em UTF-8 ou, se foi salvo por um editor antigo, na codificação do Windows.</summary>
+    static string Le(string arquivo)
+    {
+        try { return File.ReadAllText(arquivo, new UTF8Encoding(false, true)); }
+        catch (DecoderFallbackException) { return File.ReadAllText(arquivo, Encoding.Default); }
     }
 
     static IEnumerable<string> Palavras(string texto)
@@ -295,7 +302,12 @@ class Obra
     {
         string remove = Path.Combine(Pasta, DESINSTALADOR);
         string eu = Assembly.GetExecutingAssembly().Location;
-        if (!string.Equals(eu, remove, StringComparison.OrdinalIgnoreCase)) File.Copy(eu, remove, true);
+        if (!string.Equals(eu, remove, StringComparison.OrdinalIgnoreCase)) 
+        {
+            if (File.Exists(remove)) File.SetAttributes(remove, FileAttributes.Normal);
+            File.Copy(eu, remove, true);
+            File.SetAttributes(remove, FileAttributes.Normal);
+        }
         using (var k = Registry.CurrentUser.CreateSubKey(REGISTRO + Chave))
         {
             k.SetValue("DisplayName", "Ankidive");
@@ -308,7 +320,9 @@ class Obra
         }
     }
 
-    public static bool PodeRemover(string p) { return Existe(p, MARCA) && EhPrograma(p) && !EhProjeto(p); }
+    public static bool PodeRemover(string p) { 
+        // Sem abrir.pyw também vale, se a marca diz que era daqui: é o resto de uma remoção que parou no fim.
+        return Existe(p, MARCA) && !EhProjeto(p) && (EhPrograma(p) || File.ReadAllLines(Path.Combine(p, MARCA)).Skip(4).Contains("abrir.pyw")); }
 
     public static void Remove(string pasta)
     {
@@ -327,11 +341,12 @@ class Obra
             if (Directory.Exists(lugar))
                 foreach (string l in Directory.GetFiles(lugar, "Ankidive*.lnk"))
                     if (string.Equals(Destino(l), exe, StringComparison.OrdinalIgnoreCase)) File.Delete(l);
+        foreach (string f in ultimos) if (f != MARCA) Apaga(() => ApagaArquivo(pasta, f));
         bool registrada;
         using (var k = Registry.CurrentUser.OpenSubKey(REGISTRO + marca[3]))
             registrada = marca[3] != "" && k != null && string.Equals(k.GetValue("InstallLocation") as string, pasta, StringComparison.OrdinalIgnoreCase);
         if (registrada) Registry.CurrentUser.DeleteSubKeyTree(REGISTRO + marca[3], false);
-        foreach (string f in ultimos) Apaga(() => ApagaArquivo(pasta, f));
+        Apaga(() => ApagaArquivo(pasta, MARCA));
         if (!Directory.EnumerateFileSystemEntries(pasta).Any()) Apaga(() => Directory.Delete(pasta));
     }
 

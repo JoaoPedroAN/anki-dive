@@ -85,6 +85,8 @@ class Completo(EmPasta):
         (pasta / "rapido.py").write_text("velho", "utf-8")
         with open(pasta / "termos.txt", "a", encoding="utf-8") as f:
             f.write("\nxilofonina dipirona\n")
+        (pasta / "termos.txt").write_text((pasta / "termos.txt").read_text("utf-8").replace("\nxilofonina", "\nxilofonína"), "cp1252")  # salvo por um editor antigo
+        (pasta / "Desinstalar.exe").chmod(0o444)
         outra = self.lugares / "menu" / "Ankidive (simulado).lnk"
         outra.unlink()
         self.assertEqual(self.instala(pasta).returncode, 0)
@@ -92,7 +94,7 @@ class Completo(EmPasta):
         self.assertEqual((pasta / "rapido.py").read_bytes(), (AQUI / "rapido.py").read_bytes())
 
         ensinadas = (pasta / "termos.txt").read_text("utf-8")
-        self.assertTrue(ensinadas.endswith("# Suas palavras\nxilofonina\n"), "a palavra ensinada fica, sem repetir as que já existem")
+        self.assertTrue(ensinadas.endswith("# Suas palavras\nxilofonína\n"), "a palavra ensinada fica, sem repetir as que já existem")
         self.assertEqual(self.instala(pasta).returncode, 0)
         self.assertEqual((pasta / "termos.txt").read_text("utf-8"), ensinadas, "atualizar de novo não acumula")
         self.assertEqual(self.atalhos(), TODOS)
@@ -104,6 +106,10 @@ class Completo(EmPasta):
         self.assertEqual(r.returncode, 1)
         self.assertTrue((pasta / "Desinstalar.exe").exists() and registrado(self.t), "se falhar, dá para tentar de novo")
         em_uso.close()
+        with open(pasta / "Desinstalar.exe", "rb"):  # aberto: o Windows não deixa apagar
+            r = subprocess.run([INSTALADOR, "/silencioso", "/remover", pasta, "/teste", self.lugares], capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(registrado(self.t), "nem no último passo se perde o caminho para remover")
         alheio = self.lugares / "area" / "Outro.lnk"
         alheio.write_bytes(b"x")
         subprocess.run([pasta / "Desinstalar.exe", "/silencioso", "/teste", self.lugares], check=True)
