@@ -1,4 +1,4 @@
-# Freefall por voz: entrada
+# Ankidive: entrada
 
 Programa Python de voz para Windows, em uso diário.
 

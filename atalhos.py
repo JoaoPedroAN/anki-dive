@@ -11,7 +11,7 @@ import threading
 import unicodedata
 
 import comandos
-from juizo import CHAMADO, e_pedido
+from juizo import CHAMADO, NOME, e_pedido
 
 _GENTILEZA = r"(?:por favor|por gentileza|agora|entao|ok|ai|la|pra mim|para mim|pode|voce pode)"
 _GENTILEZA_CRUA = r"(?:por favor|por gentileza|please|agora|ent[ãa]o|ok|a[íi]|l[áa]|(?:pra|para) mim|voc[êe] pode|pode)"
@@ -71,7 +71,7 @@ def _anki(t: str, lado: str, frente: bool, solto: bool):
     return None
 
 
-# ----------------------------------------------------------------- Freefall
+# ------------------------------------------------------------- o programa
 _ACENDE = r"(lig\w+|ativ\w+|entr\w+|us[ae]r?|mud[ae]r?|troc\w+|pass[ae]r?|coloc\w+|bot[ae]|vai|volt[ae]r?|desl\w+|desativ\w+|sai\w*|tir\w+)"
 # A permissão total só com ordem clara: "sem restrição" pode ser uma resposta.
 _MODO = re.compile(
@@ -81,9 +81,9 @@ _MODO = re.compile(
 _SOA_MODO = re.compile(r"\b(?:modo|movel|moro|mago|mogou) (rapido|cuidadoso)s?$")  # como às vezes é ouvido
 _TRAVAS = re.compile(r"(tir\w+|desl\w+|remov\w+)?(?:lig\w+|volt\w+|coloc\w+|bot[ae]|poe)?(?: todas)?(?: com)?(?: as)? travas(?: de volta| todas)?")
 _FAST = re.compile(rf"(?:{_ACENDE}|legal){_LIGA}(?: modo)? (?:fast|feste?|fast[eo])(?: do chat ?gpt| do codex)?")
-# "Pausa" sozinho pode ser a resposta de um cartão, ou o vídeo: vale com "Freefall" na frente.
+# "Pausa" sozinho pode ser a resposta de um cartão, ou o vídeo: vale com "Ankidive" na frente.
 _PAUSAR = re.compile(
-    r"paus\w+(?: tudo)?(?: (?:o|a|os|as|esse|essa))? (?:freefall|free fall|escuta|microfone|hands? ?free|programa|pop ?up)"
+    rf"paus\w+(?: tudo)?(?: (?:o|a|os|as|esse|essa))? (?:{NOME}|escuta|microfone|hands? ?free|programa|pop ?up)"
     r"|(?:par[ae]r?)(?: de)?(?: me)? (?:ouvir|escutar)|(?:deslig|desativ)\w+(?: o| a)? (?:microfone|escuta)"
 )
 _ESQUECE = re.compile(r"esquec\w+ (?:tudo|isso tudo|o que (?:a gente )?combin\w+|a conversa|as regras)|nova conversa|comec\w+ de novo a conversa")
@@ -109,7 +109,7 @@ _EMPRESAS = {"claude": "claude-code", "cloud": "claude-code", "antigravity": "an
 _NIVEIS = {"rapido": 0, "leve": 0, "barato": 0, "simples": 0, "medio": 1, "forte": 2, "avancado": 2, "inteligente": 2}
 
 
-def _freefall(t: str):
+def _programa(t: str):
     t = _SOA_MODO.sub(r"modo \1", t)
     if m := _MODO.fullmatch(t):
         if (m[1] or "").startswith(_SAIR):
@@ -176,7 +176,7 @@ def _uma(texto: str, lado: str, frente: bool, solto: bool):
         return "pausar", ""
     if lado and (a := _anki(t, lado, frente, solto)):
         return a
-    if a := _freefall(t):
+    if a := _programa(t):
         return a
     if m := _VOLUME.fullmatch(t):
         return "som", "mais" if m[1].startswith(("aum", "sob")) else "menos"

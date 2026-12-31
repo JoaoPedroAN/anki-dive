@@ -5,7 +5,10 @@ import re
 from freefall.decide.local import risky
 
 # ------------------------------------------------------- a fala é um pedido?
-CHAMADO = re.compile(r"^\W*(?:ei |oi |ok |hey )?(?:fr[ie]+\s?-?f[aoó]u?l+|fr[ei]fa)\b\W*", re.I)
+# O nome do programa, como o reconhecedor o escreve (medido em 31/12/2026 com 75 falas
+# sintéticas): "Anki Dive", "AnkiDive", "Ankidiv", "Ankediv", "Ank Dive".
+NOME = r"an(?:k|c|qu)[iey]?[\s-]?d(?:[ií]v[ei]?|[aá]iv[ei]?)"
+CHAMADO = re.compile(rf"^\W*(?:ei |oi |ok |hey )?{NOME}\b\W*", re.I)
 _ANTES = (
     r"(?:por (?:favor|gentileza)|ei|oi|olá|ó|olha|agora|então|e|aí|lá|bom|ok|beleza|certo|tá bom|tá|não|sim|depois|"
     r"também|só|você (?:pode|consegue|poderia)|pode|consegue|poderia|dá (?:pra|para)|(?:eu )?(?:quero|queria|preciso)"
@@ -55,8 +58,8 @@ _E_VERBO, _E_FISICO, _E_COMUM = (re.compile(rf"{_INICIO}(?:{v})\b", re.I) for v 
 
 
 def e_pedido(texto: str) -> bool:
-    """A fala é um pedido para o computador? Começar por "Freefall" sempre vale.
-    Na dúvida, não: a pessoa pode repetir começando por "Freefall"."""
+    """A fala é um pedido para o computador? Começar por "Ankidive" sempre vale.
+    Na dúvida, não: a pessoa pode repetir começando por "Ankidive"."""
     if CHAMADO.match(texto) or _EM_INGLES.match(texto):
         return True
     for frase in re.split(r"(?<=[.!?;])\s+", texto):

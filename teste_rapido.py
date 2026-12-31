@@ -30,6 +30,7 @@ import leitor
 import microfone
 import modelos
 import motores
+import ouvido
 import pintura
 import rapido
 import termos
@@ -61,15 +62,15 @@ microfone.Microfone.confere = lambda self: None
 
 CTRL, CTRL_DIREITO, ALT_GR, LETRA_C, DELETE = 0xA2, 0xA3, 0xA5, 0x43, 0x2E  # o notebook da pessoa só tem o Ctrl esquerdo
 MOVE, CLICA, SOLTA, RODA = 0x200, 0x201, 0x202, 0x20A
-PEDIDOS = """Abra a calculadora.|Pesquisa aí o clima de Salvador.|Aumenta o volume.|Fecha essa janela.|Freefall, abre o Chrome.
-Free fall, apaga a luz|O que é isso na minha tela?|Rola a página pra baixo.|Você pode abrir o Obsidian?|Então, por favor, abre o Anki.
+PEDIDOS = """Abra a calculadora.|Pesquisa aí o clima de Salvador.|Aumenta o volume.|Fecha essa janela.|Ankidive, abre o Chrome.
+Anki dive, apaga a luz|O que é isso na minha tela?|Rola a página pra baixo.|Você pode abrir o Obsidian?|Então, por favor, abre o Anki.
 Tá bom. Agora fecha a janela.|Manda mensagem pra Ana no WhatsApp.|Mande um e-mail para o professor.|Quero ver um vídeo no YouTube.
 Escreve um resumo sobre dengue.|Apaga esse arquivo.|Que horas são?|Diminui o brilho.|Toca Legião Urbana.|Entra no site da USP
 Me mostra as fotos de ontem|Dá pra abrir o Word?|Tira um print da tela|Procura uma receita de café|Clica em salvar"""
 CONVERSAS = """Você vai almoçar que horas hoje?|Mãe, já tô indo.|O paciente chegou com dor torácica há duas horas.
 Abre a porta pra mim, por favor.|Apaga a luz aí.|Então eu falei pra ela que não dava.|Manda um abraço pra sua família.
 Fecha a janela que tá chovendo.|Boa noite, no jornal de hoje você vai ver.|Pega a água pra mim.|Tá bom, tchau.
-Liga pra minha mãe depois.|Vi o filme Freefall ontem|Passa o sal, por favor.|Vai lá e me espera.|E aí, beleza?
+Liga pra minha mãe depois.|Vi o filme Ankidive ontem|Passa o sal, por favor.|Vai lá e me espera.|E aí, beleza?
 Eu abri o arquivo ontem e não gostei.|Aumenta o ar, tá quente.|Ele mandou mensagem pra mim no WhatsApp."""
 
 
@@ -117,7 +118,7 @@ class Atalhos(unittest.TestCase):
 
     def test_anki_com_a_pergunta_na_tela(self):
         self.entende({
-            "Mostrar resposta.": ("anki", "mostrar"), "Freefall, mostra a resposta, por favor": ("anki", "mostrar"),
+            "Mostrar resposta.": ("anki", "mostrar"), "Ankidive, mostra a resposta, por favor": ("anki", "mostrar"),
             "Resposta.": ("anki", "mostrar"), "Clique em bom.": ("anki", "bom"), "Bom.": None, "Errei.": None, "Fácil": None,
             "Lê a pergunta.": ("ler", "pergunta"), "Leia de novo": ("ler", ""), "Desfazer.": ("anki", "desfazer"), "Volta.": ("anki", "desfazer"),
         }, lado="pergunta", frente=True)  # fmt: skip
@@ -173,7 +174,7 @@ class Atalhos(unittest.TestCase):
         self.entende({"Desfazer": None, "Desfaz isso": ("tecla", ("ctrl+z", "Desfeito"))}, lado="resposta")  # vale para a janela em uso
         self.entende({"Mostrar resposta": None, "Clica em bom": ("clicar", "bom"), "Lê a pergunta": None})  # sem revisão, vai para a IA
 
-    def test_comandos_do_proprio_freefall(self):
+    def test_comandos_do_proprio_programa(self):
         self.entende({
             "Modo rápido.": ("modo", "rápido"), "Desliga o modo rápido": ("modo", "cuidadoso"), "Modo normal": ("modo", "cuidadoso"),
             "Modo permissão total": ("modo", "total"), "Liga a permissão total.": ("modo", "total"), "Modo sem travas": ("modo", "total"),
@@ -185,7 +186,7 @@ class Atalhos(unittest.TestCase):
         })  # fmt: skip
 
     def test_pausar_por_voz_so_com_frase_clara(self):
-        for frase in ("Pausa a escuta.", "Freefall, pausa.", "Freefall pausar", "Pausa o hands free, por favor.", "Pausa o Freefall", "Para de ouvir.",
+        for frase in ("Pausa a escuta.", "Ankidive, pausa.", "Ankidive pausar", "Pausa o hands free, por favor.", "Pausa o Ankidive", "Para de ouvir.",
                       "Para de me escutar", "Desliga o microfone.", "Pausa o microfone aí"):  # fmt: skip
             for lado, frente in (("", False), ("pergunta", True), ("resposta", True)):
                 self.assertEqual(atalhos.entende(frase, lado, frente, True), ("pausar", ""), frase)
@@ -195,7 +196,7 @@ class Atalhos(unittest.TestCase):
 
     def test_abrir_programa_so_quando_ha_um_com_esse_nome(self):
         self.entende({
-            "Freefall, abre a calculadora.": ("abrir", ("Calculadora", "id Calculadora")),
+            "Ankidive, abre a calculadora.": ("abrir", ("Calculadora", "id Calculadora")),
             "Open the Google Chrome.": ("abrir", ("Google Chrome", "id Google Chrome")), "Abre o Zoom": ("abrir", ("Zoom", "id Zoom")),
             "Open ankey.": ("abrir", ("Anki", "id Anki")), "Abre o obsidiano": ("abrir", ("Obsidian", "id Obsidian")),
             "Abre a porta.": None, "Abre o Chrome e entra no YouTube": None, "Abre o arquivo da prova": None,
@@ -523,9 +524,22 @@ class SemIA(Escuta):
         som.assert_not_called()
         self.assertEqual(self.apertou, [])
 
-    def test_freefall_sozinho_chama_e_o_proximo_vale(self):
-        """Antes, "Freefall" sozinho ia para a IA como se fosse um pedido."""
-        self.assertEqual(asyncio.run(rapido.dirigida(None, "Freefall."))[0], 0.0)
+    def test_o_nome_do_jeito_que_o_reconhecedor_escreve(self):
+        """Escritas medidas com o reconhecedor de verdade. O nome antigo não chama mais."""
+        for nome in ("Ankidive", "Anki Dive", "AnkiDive", "Ankidiv", "Ankediv", "Ank Dive", "Anki-dive", "Anqui dáivi", "Oi Ankidive"):
+            with self.subTest(nome):
+                self.assertTrue(juizo.CHAMADO.fullmatch(nome + "."))
+                self.assertEqual(atalhos.entende(f"{nome}, mostra a resposta."), atalhos.entende("Mostra a resposta."))
+                self.assertEqual(atalhos.entende(f"{nome}, pausa."), ("pausar", ""))
+                self.assertTrue(juizo.e_pedido(f"{nome}, aquele outro baralho"))
+        for outra in ("Anki", "Anki, mostra a resposta", "Anki dividido em baralhos", "Anquilose", "BUA Dive", "Freefall, aquele outro baralho", "Vi o Ankidive ontem"):
+            with self.subTest(outra):
+                self.assertIsNone(juizo.CHAMADO.match(outra))
+        self.assertEqual(ouvido.arruma("Anke dive, abre o Ankey e o bu a dive"), "Ankidive, abre o Anki e o BUA Dive")
+
+    def test_o_nome_sozinho_chama_e_o_proximo_vale(self):
+        """Antes, "Ankidive" sozinho ia para a IA como se fosse um pedido."""
+        self.assertEqual(asyncio.run(rapido.dirigida(None, "Ankidive."))[0], 0.0)
         self.assertIn(("fala", "Pode falar."), self.avisos())
         self.assertTrue(rapido.para_a_ia("Aquela página da semana passada"))
         self.assertFalse(rapido.para_a_ia("Aquela página da semana passada"), "só o primeiro")
@@ -546,7 +560,7 @@ class SemIA(Escuta):
         self.lado = "pergunta"
         self.assertFalse(rapido.para_a_ia("Infarto agudo do miocárdio"))
         self.assertTrue(rapido.para_a_ia("Resume o critério de Duke pra mim"))
-        self.assertTrue(rapido.para_a_ia("Freefall, aquele outro baralho"))
+        self.assertTrue(rapido.para_a_ia("Ankidive, aquele outro baralho"))
         self.assertFalse(rapido.para_a_ia("Pericardite aguda. Mostrar a resposta."), "o comando no fim é feito na hora")
         self.assertEqual(self.apertou, ["mostrar"])
 
@@ -582,10 +596,10 @@ class SemIA(Escuta):
         rapido.muda_modo("total")
         rapido.conversa.anota("Quando eu responder, mostra a resposta e dá a nota", "Combinado")
         self.espera(
-            ja="Mostrar resposta.|Ceftriaxona, pronto.|Só ceftriaxona. É isso.|Ceftriaxona. Pode corrigir.|Freefall.|Modo rápido",
+            ja="Mostrar resposta.|Ceftriaxona, pronto.|Só ceftriaxona. É isso.|Ceftriaxona. Pode corrigir.|Ankidive.|Modo rápido",
             breve="Ceftriaxona e azitromicina.|Ceftriaxona mais azitromicina|Abre o YouTube",
             metade="Ceftriaxona e...|Ceftriaxona e.|Menor que...|Ceftriaxona,|Hum...|Deixa eu pensar.|É... peraí",
-            pedido="Ceftriaxona.|Menor que sete.|Não sei.|Doença de Graves|Repetir a dose em cinco minutos|Freefall, explica esse cartão|Eu falei ceftriaxona",
+            pedido="Ceftriaxona.|Menor que sete.|Não sei.|Doença de Graves|Repetir a dose em cinco minutos|Ankidive, explica esse cartão|Eu falei ceftriaxona",
         )
         self.lado = "resposta"
         self.espera(ja="Errei.|Bom", pedido="Quase acertei essa")
@@ -696,7 +710,7 @@ class SemIA(Escuta):
 
     def test_chamar_pelo_nome_vale_como_modo_rapido(self):
         self.assertTrue(rapido.para_a_ia("Cola"), "uma palavra só, sem chamar: a IA decide")
-        self.assertFalse(rapido.para_a_ia("Freefall, cola"))
+        self.assertFalse(rapido.para_a_ia("Ankidive, cola"))
         self.assertEqual(self.feitas, [("tecla", ("ctrl+v", "Colado"))])
 
     def test_modos_e_fast_sao_independentes(self):
@@ -732,13 +746,13 @@ class SemIA(Escuta):
         self.lado = "pergunta"
         self.addCleanup(rapido.pausado.clear)
         rapido.pausado.set()
-        for frase in ("Mostrar a resposta.", "Freefall, abre o Word.", "Modo rápido.", "Freefall, resume essa página", "Avalia as minhas respostas"):
+        for frase in ("Mostrar a resposta.", "Ankidive, abre o Word.", "Modo rápido.", "Ankidive, resume essa página", "Avalia as minhas respostas"):
             self.assertFalse(rapido.para_a_ia(frase), frase)
         self.assertEqual((self.apertou, self.feitas, self.avisos(), rapido.modo()), ([], [], [], "cuidadoso"))
         rapido.pausado.clear()
         self.lado, lados = "", iter([""])  # pausou no meio da decisão, enquanto o Anki respondia
         with mock.patch.object(rapido, "situacao", lambda: (rapido.pausado.set(), (next(lados), False))[1]):
-            self.assertFalse(rapido.para_a_ia("Freefall, abre o Word."))
+            self.assertFalse(rapido.para_a_ia("Ankidive, abre o Word."))
         self.assertEqual(self.feitas, [])
 
     def test_pausar_por_voz_desliga_a_escuta(self):
@@ -881,7 +895,7 @@ class NotaDoCartao(unittest.TestCase):
     def test_resposta_ou_conversa_com_a_ia(self):
         for texto in frases("Ceftriaxona e azitromicina.|Abrir a via aérea.|Repetir a dose em 5 minutos|Suspender a heparina|Não sei.|Você faz adrenalina"):
             self.assertTrue(avalia.e_resposta(texto), texto)
-        for texto in frases("Freefall, abre o Google|Eu falei certo|Moço, não foi isso|Explica esse cartão|Abre a janela do navegador|Quando eu errar, dá a nota"):
+        for texto in frases("Ankidive, abre o Google|Eu falei certo|Moço, não foi isso|Explica esse cartão|Abre a janela do navegador|Quando eu errar, dá a nota"):
             self.assertFalse(avalia.e_resposta(texto), texto)
 
     def test_ja_disse_tudo(self):

@@ -57,7 +57,7 @@ class Porta:
         self.acoes, self.pedidos = {"pausar": self.pausa, "fechar": self.fecha, "tema": self.muda_tema}, []  # os outros cliques esperam o programa
         self.raiz = tk.Tk()
         self.raiz.withdraw()
-        self.raiz.title("Freefall")
+        self.raiz.title("Ankidive")
         self.tamanho, antes, lugares = le_ajustes()
         # Só o programa sabe montar o painel do Anki: com o Anki na frente, a janela espera, para não mudar de forma.
         self.forma = self.tamanho if self.tamanho != "anki" else "" if anki_em_uso() else antes

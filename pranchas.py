@@ -29,7 +29,7 @@ CENAS = {
     "resposta": (RESPOSTA, 0, 0, ""), "pergunta": (PERGUNTA, 0, 0, ""), "fazendo": (FAZENDO, 0, 1, ""), "pausado": (PAUSADO, 0, 0, ""),
     "aviso": (replace(TOTAL, texto=AVISO), 0, 0, ""), "total": (TOTAL, 0, 0, ""),
     "carregando": (Cena("carregando", "Carregando..."), 0, 2, ""), "erro": (ERRO, 0, 0, ""), "rápido": (replace(OUVINDO, modo="rápido", fast=True, motor="ChatGPT Luna 6 · Fast", ajustes=True), 0, 0, ""),
-    "dica": (replace(OUVINDO, apoio=SECUNDARIOS["tema"]), 0, 0, "tema"), "menu aberto": (replace(OUVINDO, escolhendo=True), 0, 0, ""), "ignorado": (replace(OUVINDO, texto="Ouvi “bom dia”", fim='Se for pedido, comece com "Freefall"'), 0, 0, ""),
+    "dica": (replace(OUVINDO, apoio=SECUNDARIOS["tema"]), 0, 0, "tema"), "menu aberto": (replace(OUVINDO, escolhendo=True), 0, 0, ""), "ignorado": (replace(OUVINDO, texto="Ouvi “bom dia”", fim='Se for pedido, comece com "Ankidive"'), 0, 0, ""),
     "bom": (replace(RESPOSTA, nota="Bom", texto="Igual à resposta do cartão."), 0, 0, ""), "longa": (replace(RESPOSTA, texto=LONGA.strip()), 0, 0, ""), "pergunta no total": (replace(PERGUNTA, modo="total"), 0, 0, ""),
 }  # fmt: skip
 

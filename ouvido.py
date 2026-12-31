@@ -20,6 +20,7 @@ import numpy as np
 from freefall.audio import local_speech
 
 import termos
+from juizo import NOME
 
 RATE, FIOS = 16_000, 4
 RESERVA = "parakeet:v3"
@@ -39,6 +40,7 @@ ARQUIVOS = {
 }
 # Nomes que o reconhecedor costuma escrever de outro jeito.
 NOMES = tuple((re.compile(rf"\b(?:{p})\b", re.I), nome) for p, nome in (
+    (NOME, "Ankidive"),  # antes do Anki: "Anke dive" não é "Anki dive"
     (r"cl(?:ou|o|au)de? cod(?:es?)?|claude coo\w+|cl[aá]udio code", "Claude Code"),
     (r"g[ie]t ?h[au]b|git rub", "GitHub"),
     (r"ankey|anky|anke|enki|anquis?|anquista|unki", "Anki"),

@@ -74,7 +74,7 @@ def main() -> int:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     trava = k32.CreateMutexW(None, False, "FreefallVozPopup")
     if ctypes.get_last_error() == 183:
-        ctypes.windll.user32.MessageBoxW(None, "O Freefall já está aberto. Feche o pop-up antes de abrir outro.", "Freefall", 0x40)
+        ctypes.windll.user32.MessageBoxW(None, "O Ankidive já está aberto. Feche o pop-up antes de abrir outro.", "Ankidive", 0x40)
         return 1
     os.chdir(AQUI)
     sys.stdout = sys.stderr = open("ultimo.log", "w", encoding="utf-8", errors="replace")

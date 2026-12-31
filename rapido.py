@@ -1,4 +1,4 @@
-"""Pop-up do Freefall: abre já ouvindo e executa os pedidos falados.
+"""Pop-up do Ankidive: abre já ouvindo e executa os pedidos falados.
 
 Tecla única (um toque no Ctrl, sozinho): pausa e retoma; quando há uma pergunta
 de risco na tela, autoriza; quando o computador está lendo, cala. O botão Pausar vale
@@ -53,7 +53,7 @@ AQUI = Path(__file__).resolve().parent
 AJUSTES = AQUI / "ajustes.json"
 ESPERA_AUTORIZACAO_S = 20
 OCIOSA_S = 300  # o Edge da leitura ocupa memória: fecha se ficar sem uso
-CHAMADA_S = 8  # depois de "Freefall" sozinho, o que vier é pedido
+CHAMADA_S = 8  # depois de "Ankidive" sozinho, o que vier é pedido
 FALA_MINIMA_S = 0.5  # fala solta mais curta que isso costuma ser "hum" ou barulho
 TOQUE_MAX_S = 0.5
 PASSA_S = 0.3  # quanto o pop-up fica fora da frente de cada clique da IA
@@ -225,7 +225,7 @@ def situacao() -> tuple[str, bool]:
 def ouvida(texto: str) -> tuple[tuple | None, str]:
     """O que a fala quer dizer, sem fazer nada ainda: (ação que dá para fazer aqui
     ou None, destino se não houver ação ou se ela não der certo). Destinos:
-    "parar"; "chamou" (só "Freefall"); "resposta" de um cartão e "pedido", que vão
+    "parar"; "chamou" (só "Ankidive"); "resposta" de um cartão e "pedido", que vão
     para a assinatura; "atrasada" (o fim de uma resposta que já teve nota);
     "conversa", que não era comigo; "sem nota" (parece a resposta de um cartão, mas
     a pessoa não pediu para corrigir, ou está no modo cuidadoso); e "nada"."""
@@ -1022,7 +1022,7 @@ RESULTADO = {
     "done": "Feito", "unverified": "Feito, mas não consegui conferir", "asked": "Preciso de uma resposta sua",
     "stopped": "Parado", "error": "Não deu certo; tente de novo", "max_turns": "Parei: muitos passos",
     "timeout": "Parei: demorou demais", "stuck": "Parei: não consegui avançar",
-    "ignorado": 'Achei que não era comigo. Comece com "Freefall" ou ligue o modo rápido',
+    "ignorado": 'Achei que não era comigo. Comece com "Ankidive" ou ligue o modo rápido',
 }  # fmt: skip
 
 
@@ -1096,7 +1096,7 @@ class Popup:
         else:
             self.raiz = tk.Tk()
             self.raiz.withdraw()
-            self.raiz.title("Freefall")
+            self.raiz.title("Ankidive")
             self.tela = visual.Tela(self.raiz, acoes, janelas.area_do_ponto, lugares)
         if pausado.is_set():
             self.estado = "pausado"
@@ -1152,7 +1152,7 @@ class Popup:
             return  # sobras do que a pausa cortou
         elif tipo in ("ignorado", "sem nota"):
             if self.estado == "ouvindo":
-                saida = 'Se for pedido, comece com "Freefall"' if tipo == "ignorado" else COMO_CORRIGIR if ligeiro.is_set() else "Para eu corrigir, ligue o modo rápido"
+                saida = 'Se for pedido, comece com "Ankidive"' if tipo == "ignorado" else COMO_CORRIGIR if ligeiro.is_set() else "Para eu corrigir, ligue o modo rápido"
                 self.recado, self.recado_fim = f"Ouvi “{texto}”", saida
                 self.recado_ate = time.monotonic() + (4 if tipo == "ignorado" else 8)
         elif tipo == "ouvi":

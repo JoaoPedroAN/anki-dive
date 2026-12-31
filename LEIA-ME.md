@@ -1,4 +1,4 @@
-# Freefall por voz (Windows)
+# Ankidive (Windows)
 
 Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui mesmo, sem IA. Nos outros, quem decide os passos são as assinaturas (ChatGPT, Claude, Antigravity), sem chave de API.
 
@@ -7,9 +7,9 @@ Pop-up que ouve um pedido e mexe no computador. Pedidos simples são feitos aqui
 - A janela aparece em menos de 1 s, com "Carregando...", já no modo claro ou escuro escolhido, e dá para pausar ou fechar. O pop-up começa a ouvir sozinho em 2 a 3 s. ✕ fecha.
 - **Pausar** (botão na barra) vale a qualquer momento: ouvindo, depois de falar, no meio de uma tarefa, com uma pergunta na tela ou durante a leitura. Desliga o microfone, para o que estiver sendo feito em até 1 s e esquece o que foi dito, porque podia ser conversa com outra pessoa. **Voltar** retoma.
 - Toque curto no Ctrl, sozinho (serve o esquerdo ou o direito): também pausa e retoma, menos em dois casos. Numa pergunta, autoriza; durante a leitura, cala. Ctrl+C, Ctrl+clique e zoom não contam.
-- Pausar por voz: "pausa a escuta", "para de ouvir", "desliga o microfone" ou "Freefall, pausa". Voltar, só pelo botão ou pelo Ctrl, porque o microfone está desligado. "Pausa" sozinho não vale: pode ser a resposta de um cartão.
+- Pausar por voz: "pausa a escuta", "para de ouvir", "desliga o microfone" ou "Ankidive, pausa". Voltar, só pelo botão ou pelo Ctrl, porque o microfone está desligado. "Pausa" sozinho não vale: pode ser a resposta de um cartão.
 - Para interromper uma tarefa e continuar ouvindo: diga "para" ou aperte Esc duas vezes.
-- Se não reagir, comece com "Freefall": aí sempre vale como pedido. Só "Freefall" responde "Pode falar", e a próxima frase vale.
+- Se não reagir, comece com "Ankidive": aí sempre vale como pedido. Só "Ankidive" responde "Pode falar", e a próxima frase vale.
 - **Engrenagem** abre as configurações, explicadas mais abaixo. Assinaturas, modelos, voz, tamanho, lugar do pop-up e modo claro ou escuro ficam guardados em `motor.txt` e `ajustes.json`; o modo de ouvir (cuidadoso, rápido ou permissão total) e o Fast, não.
 - Botões, da esquerda para a direita: raio (modo rápido), cadeado (permissão total), engrenagem, sol ou lua (modo claro ou escuro), setas (tamanho) e ✕. O nome de cada um aparece com o mouse em cima.
 - **Claro e escuro**: o sol leva ao modo claro, e a lua, ao escuro. A troca vale na hora em todas as janelas abertas, também durante uma tarefa, uma pergunta ou a pausa, e fica guardada. No círculo, e na barra que está mostrando uma fala, os botões aparecem quando o mouse para em cima. Quem nunca escolheu fica no escuro.
@@ -55,7 +55,7 @@ Clique nas setas, abra a engrenagem ou diga "modo círculo", "tamanho regular", 
 | "clica em Entrar" | clica, se houver um só botão com esse nome. Enviar, apagar e pagar passam pela IA, que pergunta (menos na permissão total) |
 | "digita bom dia", "copia isso", "cola aqui", "desfaz isso", "seleciona tudo", "salva o documento", "aperta enter", "tira um print", "aumenta o zoom" | texto e teclas |
 | "aumenta o volume", "tira o som", "pausa a música", "próxima música" | som |
-| "modo rápido", "usa o Claude", "modelo mais forte", "para de ouvir", "esquece tudo", "modo grande", "modo Anki" | muda o próprio Freefall |
+| "modo rápido", "usa o Claude", "modelo mais forte", "para de ouvir", "esquece tudo", "modo grande", "modo Anki" | muda o próprio Ankidive |
 | "repete o que você disse", "fala em voz alta", "para de falar" | lê a última fala da IA; liga e desliga todas em voz alta |
 
 - O que não se encaixa vai para a IA. "Abre o YouTube e clica no primeiro vídeo": o site abre na hora e a IA faz o resto.
@@ -72,7 +72,7 @@ Clique nas setas, abra a engrenagem ou diga "modo círculo", "tamanho regular", 
 - Lembrou do resto depois? Se a nota ainda não saiu, o que for dito entra na conta. Se já saiu, o pop-up avisa, e "desfazer" volta o cartão.
 - A resposta certa fica pelo menos 1 s na tela para quem acertou e 2 s para quem errou ou esqueceu algo. Com a leitura ligada, quem errou ouve a resposta certa inteira antes do próximo cartão (toque no Ctrl para pular).
 - Como funciona (`avalia.py`): o programa vira o cartão e manda para a IA só os textos (pergunta, resposta certa e o que foi dito). Ela devolve a nota e uma frase, e quem aperta o botão é o programa. Resposta igual à do cartão, palavra por palavra, nem vai para a IA. Antes a IA olhava a tela e agia em 3 ou 4 idas.
-- Pelo caminho antigo, com a tela, ficam: cartão só com imagem, pergunta para a IA no meio da revisão e regra que pede mais do que a nota ("dá a nota e anota no Word"). Modo cuidadoso: só com "Freefall" antes da resposta.
+- Pelo caminho antigo, com a tela, ficam: cartão só com imagem, pergunta para a IA no meio da revisão e regra que pede mais do que a nota ("dá a nota e anota no Word"). Modo cuidadoso: só com "Ankidive" antes da resposta.
 - A IA nunca mexe no cartão seguinte ao que foi respondido, em nenhum modo: o programa bloqueia.
 - Tempo no ensaio (Anki falso, IA de verdade, pausas de 0,7 a 0,9 s no meio das respostas): o cartão vira de 1 a 1,7 s e a nota "Bom" sai de 2 a 4 s depois do fim da fala. O que sobra é a resposta da empresa da IA, de 1,4 a 3,4 s.
 - Notas conferidas em 26 cartões inventados, com erros de reconhecimento de propósito: Claude Haiku 26 de 26.
@@ -175,7 +175,7 @@ Tudo vale na hora, inclusive com o pop-up pausado. Em cima, o que vale para toda
 - Nos cartões de oclusão, o verso repete a frente sem marcar onde a resposta começa: a pergunta era lida outra vez, junto com o nome do botão "Mostrar todas". Agora se lê só a resposta. E o mesmo cartão não é relido se os botões do Anki somem por um instante (30/12/2026).
 - Pedidos que não terminavam iam junto com os seguintes, porque a lista de tarefas do Freefall ficava em disco. Agora cada pedido começa do zero.
 - O que era dito enquanto o modelo pensava se perdia. Agora chega a ele ou vira o próximo pedido.
-- "Freefall" sozinho ia para a IA como se fosse um pedido.
+- O nome do programa sozinho ia para a IA como se fosse um pedido.
 - Digitar um endereço no navegador e dar Enter era recusado depois de 20 s.
 - Uma ação que falhava encerrava a tarefa inteira. Agora a IA fica sabendo e tenta de outro jeito.
 - As perguntas pediam o Ctrl direito, que o notebook não tem: nada podia ser autorizado.

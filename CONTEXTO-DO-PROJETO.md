@@ -20,6 +20,7 @@
 | 29/12 | otimização medida: janela em 0,65 s, comando em 0,26 s, tela fotografada só quando a IA vai olhar | queria o projeto mais veloz |
 | 30/12 | leitura: a fala do cartão sai antes da nota, e a oclusão lê só a resposta | a fala saía em cima do cartão seguinte, e os de oclusão repetiam a pergunta |
 | 30/12 | desenho novo, com modo claro e escuro | reimaginou as telas e quis trocar de modo por um ícone |
+| 31/12 | o programa e o chamado por voz passam a ser "Ankidive" (`juizo.NOME`) | quis o mesmo nome da pasta e do repositório |
 
 ## Decisões da pessoa (não mudar sem perguntar)
 - Usar as assinaturas (ChatGPT, Claude, Antigravity), não API paga.
@@ -35,6 +36,7 @@
 - O modo claro e o escuro trocam por um ícone, ao alcance em todas as formas. A escolha fica gravada; quem nunca escolheu fica no escuro.
 
 ## Decisões técnicas
+- "Freefall" é só a biblioteca de terceiros que o programa usa. O nome continua nos imports, em `.freefall` e nas variáveis `FREEFALL_*`: não trocar.
 - O código do Freefall em `.venv` nunca é editado: as trocas são feitas na memória (`instala()` em `rapido.py`, `motores.py` e `microfone.py`). Se ele for atualizado, rodar todos os testes.
 - Claude e Antigravity conduzem a tarefa pelo programa oficial, com duas ferramentas locais. Nenhum login ou token é lido ou copiado.
 - Pedido simples não passa por IA (`atalhos.py`, `comandos.py`). Na dúvida, vai para a IA.
