@@ -77,6 +77,13 @@ def main() -> int:
         ctypes.windll.user32.MessageBoxW(None, "O Ankidive já está aberto. Feche o pop-up antes de abrir outro.", "Ankidive", 0x40)
         return 1
     os.chdir(AQUI)
+    try:
+        import tempos
+
+        tempos.guarda_registro(AQUI)
+        tempos.liga(AQUI)
+    except ImportError:
+        pass  # só mede: sem ele, o programa abre do mesmo jeito
     sys.stdout = sys.stderr = open("ultimo.log", "w", encoding="utf-8", errors="replace")
     from porta import Porta  # só agora: se faltar um pedaço, o erro já vai para o registro
 

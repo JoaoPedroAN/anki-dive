@@ -3,6 +3,8 @@
 __pycache__/
 runs/
 ultimo.log
+registros/
+tempos.csv
 modelos.json
 modelo.txt
 modelos-disponiveis.txt

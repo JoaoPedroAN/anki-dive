@@ -333,7 +333,7 @@ class Obra
         if (marca.Length < 4) throw new Falha("A lista do que foi instalado está incompleta. Nada foi apagado.\n\n" + pasta);
         // Primeiro o que pode estar em uso. Se falhar, o desinstalador, o registro e a marca ainda estão lá para tentar de novo.
         // Só sai o que o instalador pôs e o que o programa cria: um arquivo da pessoa fica, e a pasta também.
-        foreach (string d in new[] { ".venv", ".uv", "__pycache__", "runs" })
+        foreach (string d in new[] { ".venv", ".uv", "__pycache__", "runs", "registros" })
             if (Directory.Exists(Path.Combine(pasta, d))) Apaga(() => ApagaPasta(Path.Combine(pasta, d)));
         var ultimos = new[] { "abrir.pyw", "porta.py", DESINSTALADOR, MARCA };
         foreach (string f in marca.Skip(4).Concat(DO_PROGRAMA).Except(ultimos)) Apaga(() => ApagaArquivo(pasta, f));
@@ -350,7 +350,7 @@ class Obra
         if (!Directory.EnumerateFileSystemEntries(pasta).Any()) Apaga(() => Directory.Delete(pasta));
     }
 
-    static readonly string[] DO_PROGRAMA = { "ajustes.json", "motor.txt", "tecla.txt", "chave.dat", "ultimo.log", "modelos.json", "modelo.txt", "modelos-disponiveis.txt" };
+    static readonly string[] DO_PROGRAMA = { "ajustes.json", "motor.txt", "tecla.txt", "chave.dat", "ultimo.log", "tempos.csv", "modelos.json", "modelo.txt", "modelos-disponiveis.txt" };
 
     static void ApagaArquivo(string pasta, string nome)
     {

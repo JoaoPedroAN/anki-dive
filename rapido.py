@@ -769,6 +769,7 @@ def instala() -> None:
     motores.instala()
     microfone.instala()
     motores.ao_falar = fala_da_ia
+    motores.avalia_motivo = lambda: avalia.motivo
     motores.atalho = lambda cerebro, pedido: avalia.corrige(cerebro, pedido, tela_anki, deu_nota, voz, lendo.is_set())
     microfone.paciencia = espera
     microfone.tocando = lambda: voz.soando()

@@ -32,6 +32,7 @@ import confianca
 import janelas
 import juizo
 import modelos
+import tempos
 from conversa import conversa, e_combinado
 from olho import PAPEIS, Olho
 
@@ -248,6 +249,7 @@ NAVEGADORES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.ex
 _VAI_PARA_A_BARRA = ({"control", "l"}, {"control", "t"}, {"control", "n"}, {"option", "d"}, {"f6"})
 olho = None
 ao_falar = print  # quem mostra a resposta para a pessoa
+avalia_motivo = lambda: ""  # noqa: E731  (por que o atalho não valeu; só para tempos.csv)
 atalho = None  # faz o pedido sem passar pela tela, ou devolve None (avalia.py)
 passagem = lambda: None  # noqa: E731  (a IA vai olhar ou clicar em um ponto da tela: o pop-up sai da frente por um instante)
 
@@ -429,13 +431,27 @@ class Cerebro(Brain):
         if self.agente is not None:
             await asyncio.to_thread(self.agente.fecha)
 
+    ia_s = mouse_s = 0.0  # para tempos.csv
+
     async def _run(self, task: str) -> RunResult:
+        """O pedido, com o tempo dele anotado."""
+        inicio, r, letras, trocas, regras = time.monotonic(), None, len(conversa.texto()), len(conversa.trocas), len(conversa.regras)
+        self.ia_s, self.mouse_s, self.caminho = 0.0, 0.0, "nota"
+        try:
+            r = await self._faz(task)
+            return r
+        finally:
+            tempos.anota(caminho=self.caminho, motivo=avalia_motivo() if self.caminho == "tela" else "", modelo=self.provider.name, fim=r.status if r else "interrompido",
+                         segundos=time.monotonic() - inicio, ia_s=self.ia_s, mouse_s=self.mouse_s, passos=(r and r.turns) or 0, trocas=trocas, regras=regras, letras=letras)  # fmt: skip
+
+    async def _faz(self, task: str) -> RunResult:
         global pedido
         pedido = task
         if agentes.livre.is_set():
             self.cfg = replace(self.cfg, max_seconds=LIMITE_LIVRE_S)
         r = atalho and await self._pelo_atalho(task)
         if not r:
+            self.caminho = "tela"
             self.ring.fotografa()  # até aqui não há foto nenhuma: a primeira já é a tela deste pedido, e não uma de antes
             if self._abrindo is None or self._abrindo.done():  # se não, a espera por ele já esconde a da foto
                 self.elements.adianta(self.clock.now())
@@ -481,6 +497,13 @@ class Cerebro(Brain):
 
     async def escreve(self, texto: str) -> agentes.Fim:
         """Uma pergunta só de texto à assinatura em uso."""
+        inicio = time.monotonic()
+        try:
+            return await self._escreve(texto)
+        finally:
+            self.ia_s += time.monotonic() - inicio
+
+    async def _escreve(self, texto: str) -> agentes.Fim:
         if self.agente is None:
             return agentes.Fim(True, await self.provider.pergunta(texto))
         if self._abrindo is not None:
@@ -590,8 +613,12 @@ class Cerebro(Brain):
 
     async def _retoma(self, inicio: float) -> None:
         """A pessoa mexeu no mouse ou teclado: espera ela parar."""
-        if (fim := await self._after_interrupt(inicio)) is not None:
-            self.killswitch.trigger(fim[1])
+        antes = time.monotonic()
+        try:
+            if (fim := await self._after_interrupt(inicio)) is not None:
+                self.killswitch.trigger(fim[1])
+        finally:
+            self.mouse_s += time.monotonic() - antes
 
 
 # ---------------------------------------------------------------- instalação

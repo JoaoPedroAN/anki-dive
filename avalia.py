@@ -153,6 +153,7 @@ def le(texto: str) -> tuple[str, str]:
     return NOTAS.get(nota, nota), " ".join(frase[1].split()).strip('"* ') if frase else ""
 
 
+motivo = ""  # por que a nota em uma ida não valeu para o último pedido; só para tempos.csv
 corrigindo = None  # o cartão que está sendo corrigido: quem decide se a resposta dele é lida sou eu
 _virado = None  # o cartão que virei e ainda não tem nota: se a assinatura falhar, a próxima continua dele
 
@@ -190,14 +191,16 @@ async def corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> RunR
 
 
 async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> RunResult | None:
-    global _virado, corrigindo
-    regras = combinado()
+    global _virado, corrigindo, motivo
+    regras, motivo = combinado(), "não é resposta"
     if not conversa.combinados() or cerebro.cfg.dry_run or not e_resposta(dito) or not anki.na_frente():
         return None
     lado, (marca, pergunta, certa) = await asyncio.gather(asyncio.to_thread(tela.lado), asyncio.to_thread(anki.dois_lados))
     cerebro.cartao = marca or None  # daqui em diante, nem a IA pela tela mexe em outro cartão
+    motivo = "regra" if not regras else "modo cuidadoso"
     if not regras or not agentes.ligeiro.is_set():
         return None
+    motivo = "sem texto" if not re.search(r"\w", certa.replace("(imagem)", "")) else "já virado" if lado == "resposta" else "sem botão"
     if not re.search(r"\w", certa.replace("(imagem)", "")) or not (lado == "pergunta" or lado == "resposta" and marca == _virado):
         return None  # sem o texto do cartão, só olhando a tela
     inicio, _virado, cerebro.contadas = time.monotonic(), marca, len(cerebro.transcript)
@@ -227,6 +230,7 @@ async def _corrige(cerebro, dito: str, tela, ao_dar_nota, voz, ler: bool) -> Run
         falta = await virar
         if cerebro.killswitch.stopped:
             return _parou(cerebro)
+        motivo = "não virou" if falta else "a IA pediu a tela"
         if falta or nota in ("", "tela"):
             return None
         # A pessoa vê a resposta antes de o cartão ir embora, com o que faltou; o que ela ainda disser entra na conta.
