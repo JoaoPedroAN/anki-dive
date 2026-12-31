@@ -210,12 +210,13 @@ class _Texto(HTMLParser):
     def __init__(self):
         super().__init__()
         self.partes, self.lacunas, self.pilha, self.fora, self.na_lacuna = [], [], [], 0, 0
+        self.acima = []  # as lacunas que vieram antes da linha da resposta
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         classes = set((a.get("class") or "").split())
         if tag == "hr" and a.get("id") == "answer":
-            self.partes, self.lacunas = [], []  # daqui para baixo é a resposta
+            self.partes, self.lacunas, self.acima = [], [], self.lacunas  # daqui para baixo é a resposta
         elif tag == "img" and not self.fora:
             self.partes.append(" (imagem) ")
         elif tag in self.BLOCO and not self.fora:
@@ -258,6 +259,8 @@ def texto(html: str, resposta: bool = False, frente: str = "") -> str:
         linhas = p.lacunas
     else:
         linhas = "".join(p.partes).split("\n")
+        if resposta and any(map(str.strip, p.acima)) and not re.search(r"\w", " ".join(linhas).replace("(imagem)", "")):
+            linhas = p.acima  # abaixo da linha só há extra, fonte ou imagem: a resposta é a lacuna, na frase de cima
     linhas = [limpa for li in linhas if (limpa := " ".join(li.split()))]
     if resposta and frente and linhas and "(imagem)" in linhas[-1] and "\n".join(linhas) == texto(frente):
         return "(imagem)"  # no verso só a imagem mudou

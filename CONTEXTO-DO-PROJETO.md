@@ -73,6 +73,7 @@
 - Imagem de teste em 1920 em vez de 1280: modelos antigos do Claude erravam o clique por 200 pixels, e parecia defeito do modelo.
 - Um teste abriu o Chrome de verdade, e dois ensaios ligaram o microfone por alguns segundos. Daí as travas.
 - Medir três assinaturas ao mesmo tempo deu tempos sem valor.
+- "Fica lento com o uso" parecia o contexto crescendo, e não era: os cartões de lacuna saíam sem resposta e iam pela tela (9 s em vez de 3). `tempos.csv` mostrou em uma sessão; olhar nele a coluna `motivo` antes de supor.
 - Versões mais novas de um modelo nem sempre são mais rápidas: medir antes de trocar o padrão.
 - O Tk refaz o estilo da janela quando a transparência muda, e apaga o "não tomar o foco". As janelas de hoje não usam `-alpha`: a transparência é a de cada ponto da imagem.
 - Medir com outros testes rodando ao mesmo tempo levou a uma conclusão errada (que o sinal girando atrasava a abertura). Conclusão, só da comparação alternada e com o computador quieto.

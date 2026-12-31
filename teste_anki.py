@@ -453,5 +453,34 @@ class Programa(unittest.TestCase):
         self.assertEqual(olho.programa(0), "", "processo que não existe")
 
 
+class Lacuna(unittest.TestCase):
+    """O modelo que repete a frase com a lacuna aberta e só põe extra e fonte abaixo da linha: a resposta
+    saía vazia, e todo cartão dele ia pela tela (9 s em vez de 3, na sessão de 31/12/2026)."""
+
+    FRENTE = '<style>.cloze {color: blue}</style><div class="badge">Cloze</div><div class="prompt-text">A capital da França é <span class="cloze" data-ordinal="1">[...]</span>, e a da Itália é <span class="cloze-inactive">Roma</span>.</div>'
+    LINHA = '<hr id="answer">'
+    EXTRA = '<div class="extra-box"><div class="section-label">Extra</div>Fica no Sena</div><div class="source-line">Fonte: Atlas (2020)</div>'
+
+    def verso(self, abaixo="", lacuna="Paris"):
+        return anki.texto(self.FRENTE.replace("[...]", lacuna) + self.LINHA + abaixo, True, self.FRENTE)
+
+    def test_a_resposta_e_a_lacuna_da_frase_de_cima(self):
+        for abaixo in ("", self.EXTRA, '<img src="mapa.png">', self.EXTRA + '<img src="mapa.png">'):
+            self.assertEqual(self.verso(abaixo), "Paris", abaixo)
+        self.assertEqual(self.verso(self.EXTRA, "<b>Paris</b>, no <i>norte</i>"), "Paris, no norte")
+
+    def test_duas_lacunas_do_mesmo_cartao(self):
+        frente = self.FRENTE.replace("cloze-inactive", "cloze")
+        verso = frente.replace("[...]", "Paris") + self.LINHA + self.EXTRA
+        self.assertEqual(anki.texto(verso, True, frente), "Paris\nRoma")
+
+    def test_o_que_esta_abaixo_da_linha_continua_valendo(self):
+        self.assertEqual(self.verso("<div>Paris, desde 987</div>"), "Paris, desde 987")
+
+    def test_sem_lacuna_ou_com_ela_so_de_imagem_continua_vazio(self):
+        self.assertEqual(anki.texto("<div>Capital?</div>" + self.LINHA + self.EXTRA, True, "<div>Capital?</div>"), "")
+        self.assertEqual(self.verso(self.EXTRA, '<img src="x.png">'), "")
+
+
 if __name__ == "__main__":
     unittest.main()
